@@ -158,6 +158,128 @@ module Prism
       self.class.new(frame.slice(offset, count))
     end
 
+    def tail(count : Int) : self
+      self.class.new(frame.tail(count))
+    end
+
+    # The row-removing verbs keep the declared schema, so they stay typed.
+    # `fill_null` never changes a dtype (a replacement that does not fit raises),
+    # and `remove`/`distinct`/`drop_nulls` only drop rows.
+
+    def remove(expr : ::Prism::Expr) : self
+      self.class.new(frame.remove(expr))
+    end
+
+    def remove(mask : ::Prism::Series) : self
+      self.class.new(frame.remove(mask))
+    end
+
+    def remove(& : S -> ::Prism::Expr) : self
+      self.class.new(frame.remove(yield fields))
+    end
+
+    def distinct : self
+      self.class.new(frame.distinct)
+    end
+
+    def distinct(*names : String | Symbol) : self
+      self.class.new(frame.distinct(*names))
+    end
+
+    def drop_nulls : self
+      self.class.new(frame.drop_nulls)
+    end
+
+    def drop_nulls(*names : String | Symbol) : self
+      self.class.new(frame.drop_nulls(*names))
+    end
+
+    def fill_null(value : ::Prism::LiteralInput) : self
+      self.class.new(frame.fill_null(value))
+    end
+
+    def fill_null(values : Hash(String | Symbol, ::Prism::LiteralInput)) : self
+      self.class.new(frame.fill_null(values))
+    end
+
+    def fill_null(*, strategy : ::Prism::FillStrategy | Symbol) : self
+      self.class.new(frame.fill_null(strategy: strategy))
+    end
+
+    # Verbs that change the schema return a plain frame: the declaration no
+    # longer describes the columns, so pretending it does would let the
+    # per-field accessors read a column that is not the shape the schema
+    # promised. `from_dataframe` is the way back in.
+
+    def select(*names : String | Symbol) : ::Prism::DataFrame
+      frame.select(*names)
+    end
+
+    def drop(*names : String | Symbol) : ::Prism::DataFrame
+      frame.drop(*names)
+    end
+
+    def rename(from : String | Symbol, to : String | Symbol) : ::Prism::DataFrame
+      frame.rename(from, to)
+    end
+
+    def rename(pairs : Hash(String | Symbol, String | Symbol)) : ::Prism::DataFrame
+      frame.rename(pairs)
+    end
+
+    def cast(target : ::Arrow::DataType, *, strict : Bool = true) : ::Prism::DataFrame
+      frame.cast(target, strict: strict)
+    end
+
+    def cast(
+      targets : Hash(String | Symbol, ::Arrow::DataType),
+      *,
+      strict : Bool = true,
+    ) : ::Prism::DataFrame
+      frame.cast(targets, strict: strict)
+    end
+
+    def with_columns(**named) : ::Prism::DataFrame
+      frame.with_columns(**named)
+    end
+
+    def with_columns(columns : Hash(String, ::Prism::Expr)) : ::Prism::DataFrame
+      frame.with_columns(columns)
+    end
+
+    def group_by(
+      *keys : String | Symbol | ::Prism::Expr,
+      null_keys : Symbol = :first,
+      maintain_order : Bool = true,
+    ) : ::Prism::GroupBy
+      frame.group_by(*keys, null_keys: null_keys, maintain_order: maintain_order)
+    end
+
+    # Joins another frame; the result's schema is the join's, so it comes back
+    # untyped. A second typed frame has to be passed as `other.frame`.
+    def join(
+      other : ::Prism::DataFrame,
+      *,
+      on : String | Symbol | Enumerable | Nil = nil,
+      left_on : String | Symbol | Enumerable | Nil = nil,
+      right_on : String | Symbol | Enumerable | Nil = nil,
+      how : Symbol = :inner,
+      suffix : String = "_right",
+      nulls_equal : Bool = false,
+      coalesce : Bool? = nil,
+    ) : ::Prism::DataFrame
+      frame.join(
+        other,
+        on: on,
+        left_on: left_on,
+        right_on: right_on,
+        how: how,
+        suffix: suffix,
+        nulls_equal: nulls_equal,
+        coalesce: coalesce,
+      )
+    end
+
     def with_column(
       name : String | Symbol,
       expr : ::Prism::Expr,
@@ -201,14 +323,25 @@ module Prism
   # - `UserSchema::Frame`, a typed view whose schema-preserving verbs keep the type
   #   and whose schema-changing verbs return a plain `Prism::DataFrame`.
   #
-  # The first parameter is named `schema`, not `name`: a macro parameter called
-  # `name` collides with a field of that name and fails to compile (C8).
-  macro define_schema(schema, **fields)
+  # The first parameter is `__schema`, with a leading underscore, so no field a
+  # caller could plausibly declare is swallowed by the macro's own parameter
+  # list (a parameter named `schema` used to capture `schema: String`; see C8).
+  # The remaining collisions — field names that are zero-argument methods of the
+  # generated frame, where Crystal would reject the override — are reported up
+  # front instead of as a macro-expansion error.
+  macro define_schema(__schema, **fields)
   {% if fields.empty? %}
-    {% raise "Prism.define_schema #{schema} needs at least one field" %}
+    {% raise "Prism.define_schema #{__schema} needs at least one field" %}
   {% end %}
 
-  struct {{schema}}
+  {% reserved = %w[frame fields schema row_count columns rows to_arrow lazy to_s distinct drop_nulls] %}
+  {% for field, type in fields %}
+    {% if reserved.includes?(field.id.stringify) %}
+      {% raise "Prism.define_schema #{__schema}: field #{field.id.stringify} is reserved by the typed-frame API (frame, fields, schema, row_count, columns, rows, to_arrow, lazy, to_s, distinct, drop_nulls); rename the column" %}
+    {% end %}
+  {% end %}
+
+  struct {{__schema}}
     SCHEMA = ::Arrow::Schema.new(::Arrow::Fields.from([
       {% for field, type in fields %}
         ::Arrow::Field.new(
@@ -299,13 +432,13 @@ module Prism
     # The shared verbs come from `Prism::TypedVerbs`; only the per-field
     # accessors are generated here.
     struct Frame
-      include ::Prism::TypedVerbs({{schema}})
+      include ::Prism::TypedVerbs({{__schema}})
 
       getter frame : ::Prism::DataFrame
-      getter fields : {{schema}}
+      getter fields : {{__schema}}
 
       def initialize(@frame : ::Prism::DataFrame)
-        @fields = {{schema}}.new
+        @fields = {{__schema}}.new
       end
 
       {% for field, type in fields %}

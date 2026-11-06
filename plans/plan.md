@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(745 examples, ~30 s warm). The table below is the only place that tracks status;
+(749 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -56,7 +56,8 @@ were moving work across them), the Phase 41 `rank` on decimal columns, which the
 (arithmetic, `sort`, `slice`/`head`/`tail`) plus the one arithmetic dtype table
 `Series` and expressions now share, and the Phase 43 `Series` statistical
 aggregates (`std`/`variance`/`median`), which are the expression aggregates
-themselves. Phases 0–43 are closed apart from the cosmetic local folder rename.
+themselves, and the Phase 44 typed-frame verb parity plus the reserved-field
+guard. Phases 0–44 are closed apart from the cosmetic local folder rename.
 
 **Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
 `ca106f2`: 5 commits — the decimal-rank fix in `c1c5db8` and the two CSV reader
@@ -113,12 +114,13 @@ this line is the record of what the suite below was run against.
    ranked decimals, the Prism-side exclusion was the only thing left, and Phase
    42's probe of the `Series` surface found a temporal arithmetic dtype that
    lied (`timestamp - timestamp` declared a timestamp) plus a duration unit that
-   materialized 1000x small (`shard_issues/arrow-cr.6.md`), and Phase 43 closed
-   the last aggregate gap between `Series` and `Expr`. Thinnest oracle now: typed
-   frames (`define_schema` round-trips, `S::Row` against `DataFrame#rows`, and the
-   verbs a typed frame does not expose).
+   materialized 1000x small (`shard_issues/arrow-cr.6.md`), Phase 43 closed the
+   last aggregate gap between `Series` and `Expr`, and Phase 44 closed the
+   typed-frame gaps. Thinnest oracle now: the row-reshaping verbs (`distinct`,
+   `group_by`, `join`, `sort_by`) on a frame that arrives as **several batches** —
+   the same shape of probe Phase 40 ran over expressions.
 4. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
-   26–43, one of which (`is_in`) came from a downstream report. The tag goes on
+   26–44, one of which (`is_in`) came from a downstream report. The tag goes on
    when a consumer needs it, not on a schedule.
 
 **Closed, do not re-open:** hash-based grouping. Measured twice. Before Phase 15
@@ -128,10 +130,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **745 examples**.
-`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**746**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**749**, ~1 min); with both
-set the suite is **750**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **749 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**751**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**753**, ~1 min); with both
+set the suite is **755**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -144,8 +146,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–43 follow
-them, the last being the `Series` statistical aggregates (Phase 43).
+round-trip oracle and `2220ccf` the status-block record; phases 33–44 follow
+them, the last being the typed-frame verb parity (Phase 44).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -204,6 +206,7 @@ so a new feature starts from a clean tree.
 | 41 | `rank` accepts decimal columns, now that the kernel ranks every width | **done** |
 | 42 | `Series` verbs: arithmetic, `sort`, `slice`/`head`/`tail`, and one arithmetic dtype table | **done** |
 | 43 | `Series#std`/`#variance`/`#median`, the aggregates `Expr` already had | **done** |
+| 44 | Typed frames expose the frame's row/schema verbs; reserved field names are rejected up front | **done** |
 
 ---
 
@@ -1194,12 +1197,18 @@ Prism.define_schema UserSchema, id: Int64, name: String, active: Bool, salary: F
 
 - `UserSchema.schema : Arrow::Schema` — the Arrow schema, built once at load.
 - per-field `def salary : Prism::Expr` returning `Col.new("salary")`.
-- `UserSchema.from_arrow(batch) : Prism::TypedFrame(UserSchema)` and
-  `from_dataframe(df)`.
-- `Prism::TypedFrame(S)` verbs whose blocks receive an `S` instance, enabling
+- `UserSchema.from_arrow(batch)` and `from_dataframe(df) : UserSchema::Frame`.
+- `Prism::TypedVerbs(S)` verbs whose blocks receive an `S` instance, enabling
   `typed.select(&.salary)` and `typed.filter(&.active)`; a misspelt field is a
   compile error (`undefined method 'salry'`).
-- `TypedFrame#salary : Arrow::PrimitiveArray(Float64)` for typed array access.
+- `Frame#salary : Prism::Series` for column access, plus `Frame#rows`/`#row`/
+  `#each_row` for the nominal `S::Row`.
+- The schema-preserving verbs (`head`, `tail`, `limit`, `slice`, `filter`,
+  `sort_by`, `top_n`, `remove`, `distinct`, `drop_nulls`, `fill_null`) keep the
+  frame type; the schema-changing ones (`select`, `with_column`, `with_columns`,
+  `drop`, `rename`, `cast`, `group_by`, `join`) return plain types.
+- Field names that are zero-argument methods of the frame are reserved and
+  rejected by the macro with a message naming the field (Phase 44).
 
 Type mapping: `Int8/16/32/64`, `UInt8/16/32/64`, `Float32/64`, `Bool`, `String`,
 `Bytes`, `Time`, `Nil` (null column) → the matching `Arrow::DataType`. Anything
@@ -3105,6 +3114,63 @@ non-numeric column. Suite: 745 examples.
   answers on a series with zero chunks cannot be going through `#to_arrow`
   (which raises for that shape), so it pins the zero-copy claim without a
   benchmark.
+
+### Phase 44 — typed frames: the verbs, and the names they cannot have (done)
+
+The plan's last named thin oracle was the typed-frame surface. The probe ran a
+fourteen-dtype schema (every integer width, both floats, boolean, string, binary,
+timestamp) through `rows`/`row`/`each_row` and compared each nominal row's `to_h`
+with `DataFrame#rows`: **the materialization was already exact** for every
+declared type, multi-chunk included, and `S::Row.from_hash` round-tripped. The
+gaps were in the verb surface and in the macro's parameter list.
+
+**The verbs.** A typed frame exposed `filter`, `select`, `sort_by`, `top_n`,
+`head`, `limit`, `slice` and `with_column`, so anything else meant dropping to
+`typed.frame`. Phase 44 splits the frame verbs by what they do to the schema:
+
+- **Schema-preserving, stay typed:** `tail`, `remove` (expr, mask, block),
+  `distinct` (all columns or a subset), `drop_nulls` (all or a subset), and the
+  three `fill_null` shapes (value, per-column hash, `strategy:`). Each builds the
+  result from the contained frame and re-wraps it, exactly as `head` did.
+- **Schema-changing, return a plain type:** `select` by name, `drop`, `rename`
+  (pair and from/to), `cast` (one dtype and the hash form), `with_columns` (named
+  and hash), `group_by`, and `join`. The declaration stops describing the columns,
+  so claiming otherwise would let a per-field accessor read a column the schema
+  no longer promises; `from_dataframe` is the way back in. A second typed frame
+  passed to `join` has to be `other.frame`.
+
+**The macro parameter was the third bug class.** `define_schema`'s first
+parameter was named `schema`, chosen in Phase 8 to dodge a field named `name`
+(C8) — which moved the collision to any field named `schema`:
+`Prism.define_schema S, schema: String` was swallowed by the parameter list and
+failed with `undefined constant S`, pointing at the call rather than the field.
+The parameter is now `__schema`, and the generated frame's **zero-argument**
+methods are declared reserved: `frame`, `fields`, `schema`, `row_count`,
+`columns`, `rows`, `to_arrow`, `lazy`, `to_s`, `distinct`, `drop_nulls`. A field
+using one of those names is a `{% raise %}` naming the field and the list,
+instead of Crystal's override error pointing at the macro expansion. Names that
+only collide with verbs taking arguments (`head: Int64`, `filter: Bool`) remain
+usable, because those are overloads, not overrides.
+
+**Acceptance:** `spec/prism/typed_spec.cr` gains a "verb parity with DataFrame"
+block: `tail`, `distinct`, `drop_nulls`, `remove` (block and mask) and the
+`fill_null` forms keep the nominal type and equal the frame result; `drop`,
+`rename`, `cast`, `with_columns`, `select` by name, `group_by` and `join` return
+plain types equal to the frame's answer. The compile-fail block gains a second
+spec (under `PRISM_COMPILE_SPECS=1`) asserting that a reserved field name fails
+with a message containing `reserved` and the field. Suite: 749 examples
+(751 with the compile specs).
+
+**Notes carried forward:**
+
+- **A macro parameter name is part of the public schema.** Renaming `name` to
+  `schema` in Phase 8 just moved which column could not be declared. The
+  underscore-prefixed parameter and the explicit reserved list remove the whole
+  class instead of picking the next least-likely word.
+- **Reserve only what overrides.** A field whose accessor has a different arity
+  than a verb is an overload and works, so the reserved list is the zero-argument
+  methods — not every verb name. Listing `head` or `filter` would have banned
+  perfectly usable column names.
 
 ## 13. Testing strategy
 

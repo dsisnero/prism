@@ -62,6 +62,13 @@ All notable changes to this project are documented here. This project adheres to
   boolean/`Float16` columns widen to `Float64` first. `Agg#eval` delegates to
   these methods, so the expression and column spellings share one
   implementation.
+- Typed frames (`Prism.define_schema`) expose the row verbs the frame has:
+  `tail`, `remove` (expression, mask or block), `distinct`, `drop_nulls` and the
+  three `fill_null` shapes keep the typed type, and `drop`, `rename`, `cast`,
+  `with_columns`, `select` by name, `group_by` and `join` return a plain
+  `DataFrame`/`GroupBy` — the declaration no longer describes those columns, and
+  `from_dataframe` is the way back in. Typed rows already matched
+  `DataFrame#rows` for every declared dtype; the spec now compares them.
 - `Series#sort(order:, nulls:)`, `#slice(offset, length)`, `#head(n)` and
   `#tail(n)`. `sort` uses `Prism::SortEngine` — the strategy behind `sort_by` and
   `group_by` — so a column orders exactly like a one-column frame for every dtype
@@ -119,6 +126,15 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- `Prism.define_schema` no longer lets a field name be swallowed by its own
+  parameter list: the first parameter is now `__schema` (a field named `schema`
+  used to fail with `undefined constant UserSchema`, pointing at the call rather
+  than the field). Field names that are zero-argument methods of the generated
+  frame — `frame`, `fields`, `schema`, `row_count`, `columns`, `rows`,
+  `to_arrow`, `lazy`, `to_s`, `distinct`, `drop_nulls` — are rejected by the
+  macro with a message naming the field and the list, instead of Crystal's
+  override error pointing at the macro expansion. Names that only collide with
+  verbs taking arguments (`head`, `filter`, `cast`, …) still work as fields.
 - A millisecond duration no longer materializes 1000x too small. `arrow-cr`'s
   `as_duration_with_data_type` scales a `.millisecond?` value like a
   microsecond one, which nothing reachable produced until `date64 - date64`

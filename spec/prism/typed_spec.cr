@@ -16,6 +16,11 @@ Prism.define_schema MetricSchema,
   small: Int32,
   ratio: Float32
 
+# Numeric only, so the all-columns `cast` has somewhere to go.
+Prism.define_schema NumbersSchema,
+  a: Int32,
+  b: Float64
+
 private def user_batch : Arrow::RecordBatch
   Arrow::RecordBatch.from_columns({
     id:     Arrow::Int64Array.from_values([1_i64, 2_i64, 3_i64]),
@@ -152,6 +157,89 @@ describe Prism::Typed do
     end
   end
 
+  describe "verb parity with DataFrame" do
+    it "keeps the typed frame through the row-selecting verbs" do
+      typed = typed_users
+
+      tail = typed.tail(2)
+      typeof(tail).to_s.should eq("UserSchema::Frame")
+      tail.id.to_a.should eq(typed.frame.tail(2)["id"].to_a)
+
+      distinct = typed.distinct
+      typeof(distinct).to_s.should eq("UserSchema::Frame")
+      distinct.id.to_a.should eq(typed.frame.distinct["id"].to_a)
+
+      kept = typed.drop_nulls("name")
+      typeof(kept).to_s.should eq("UserSchema::Frame")
+      kept.id.to_a.should eq(typed.frame.drop_nulls("name")["id"].to_a)
+
+      removed = typed.remove(&.active)
+      typeof(removed).to_s.should eq("UserSchema::Frame")
+      removed.id.to_a.should eq(typed.frame.remove(UserSchema.active)["id"].to_a)
+
+      removed_mask = typed.remove(typed.active)
+      removed_mask.id.to_a.should eq(removed.id.to_a)
+    end
+
+    it "fills nulls and stays typed" do
+      typed = typed_users
+
+      filled = typed.fill_null({"salary" => 0.0})
+      typeof(filled).to_s.should eq("UserSchema::Frame")
+      filled.salary.to_a.should eq([100.0, 200.0, 0.0])
+
+      carried = typed.fill_null(strategy: :forward)
+      typeof(carried).to_s.should eq("UserSchema::Frame")
+      carried.salary.to_a.should eq(typed.frame.fill_null(strategy: :forward)["salary"].to_a)
+    end
+
+    it "exposes the schema-changing verbs as plain frames" do
+      typed = typed_users
+
+      dropped = typed.drop("salary")
+      typeof(dropped).to_s.should eq("Prism::DataFrame")
+      dropped.should eq(typed.frame.drop("salary"))
+      dropped.column_names.should eq(["id", "name", "active"])
+
+      renamed = typed.rename({"name" => "label"})
+      typeof(renamed).to_s.should eq("Prism::DataFrame")
+      renamed.should eq(typed.frame.rename({"name" => "label"}))
+      typed.rename("id", "key").column_names.first.should eq("key")
+
+      casted = typed.cast({"id" => Arrow::DataType.int32})
+      casted.should eq(typed.frame.cast({"id" => Arrow::DataType.int32}))
+      casted.dtypes["id"].should eq(Arrow::DataType.int32)
+
+      numbers = NumbersSchema.from_dataframe(Prism.from_columns({
+        a: Arrow::Int32Array.from_values([1_i32]),
+        b: Arrow::Float64Array.from_values([2.0]),
+      }))
+      numbers.cast(Arrow::DataType.float64).dtypes["a"].should eq(Arrow::DataType.float64)
+
+      extended = typed.with_columns(bonus: UserSchema.salary * lit(0.1))
+      typeof(extended).to_s.should eq("Prism::DataFrame")
+      extended.should eq(typed.frame.with_columns(bonus: UserSchema.salary * lit(0.1)))
+      extended.column_names.last.should eq("bonus")
+
+      selected = typed.select("id", "salary")
+      typeof(selected).to_s.should eq("Prism::DataFrame")
+      selected.should eq(typed.frame.select("id", "salary"))
+    end
+
+    it "groups and joins through the typed view" do
+      typed = typed_users
+
+      grouped = typed.group_by("active")
+      grouped.aggregate(n: col("id").count).should eq(
+        typed.frame.group_by("active").aggregate(n: col("id").count)
+      )
+
+      joined = typed.join(typed.frame, on: "id")
+      joined.should eq(typed.frame.join(typed.frame, on: "id"))
+      joined.row_count.should eq(3)
+    end
+  end
+
   describe "typed rows" do
     it "materializes one nominal row per row, with typed fields" do
       rows = typed_users.rows
@@ -272,6 +360,19 @@ describe Prism::Typed do
         output = `crystal build --no-codegen #{path} 2>&1`
         $?.success?.should be_false
         output.should contain("salry")
+      end
+
+      it "rejects a field name the typed-frame API already uses" do
+        path = SpecPaths.temp("compile_fail_reserved.cr")
+        File.write(path, <<-CRYSTAL)
+          require "../src/prism"
+
+          Prism.define_schema BadSchema, id: Int64, schema: String
+          CRYSTAL
+
+        output = `crystal build --no-codegen #{path} 2>&1`
+        $?.success?.should be_false
+        output.should contain(%(field "schema" is reserved by the typed-frame API))
       end
     end
   end

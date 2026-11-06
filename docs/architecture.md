@@ -868,15 +868,22 @@ partly because `def select` cannot be written inside a macro body: the parser
 reads `select` as the channel-select keyword (plan C21).
 
 Typing holds at the **declaration boundary**. Schema-preserving verbs (`filter`,
-`sort_by`, `head`, `slice`) return the same frame type. Anything that changes the
-schema (`select`, `with_column`) returns a plain `DataFrame`, because Crystal has
-no way to refine a return type from the schema flowing through a call — that
-needs a compiler plugin, as Kotlin DataFrame uses. `UserSchema.from_dataframe`
-is the explicit way back in; it validates every declared field and accepts a
-superset of columns.
+`sort_by`, `top_n`, `head`, `tail`, `limit`, `slice`, `remove`, `distinct`,
+`drop_nulls`, `fill_null`) return the same frame type. Anything that changes the
+schema (`select` by name or expression, `with_column`, `with_columns`, `drop`,
+`rename`, `cast`, `group_by`, `join`) returns a plain `DataFrame` or `GroupBy`,
+because Crystal has no way to refine a return type from the schema flowing
+through a call — that needs a compiler plugin, as Kotlin DataFrame uses.
+`UserSchema.from_dataframe` is the explicit way back in; it validates every
+declared field and accepts a superset of columns.
 
 Field types map to Arrow dtypes through `Prism::Typed.dtype_for`; an unsupported
-type is a compile error naming it, raised from the fallback overload.
+type is a compile error naming it, raised from the fallback overload. A field
+name that is a zero-argument method of the generated frame (`frame`, `fields`,
+`schema`, `row_count`, `columns`, `rows`, `to_arrow`, `lazy`, `to_s`,
+`distinct`, `drop_nulls`) is rejected by the macro with a message naming it:
+Crystal would refuse the override with a type error pointing at the macro
+expansion, which says nothing about the field the caller wrote.
 
 ## Parity and divergence
 
