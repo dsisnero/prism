@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(736 examples, ~30 s warm). The table below is the only place that tracks status;
+(745 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -54,8 +54,9 @@ forward/backward kernels, the Phase 40 column-level expressions
 were moving work across them), the Phase 41 `rank` on decimal columns, which the
 `fab3c36` kernel bump made possible, and the Phase 42 `Series` verbs
 (arithmetic, `sort`, `slice`/`head`/`tail`) plus the one arithmetic dtype table
-`Series` and expressions now share. Phases 0–42 are closed apart from the
-cosmetic local folder rename.
+`Series` and expressions now share, and the Phase 43 `Series` statistical
+aggregates (`std`/`variance`/`median`), which are the expression aggregates
+themselves. Phases 0–43 are closed apart from the cosmetic local folder rename.
 
 **Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
 `ca106f2`: 5 commits — the decimal-rank fix in `c1c5db8` and the two CSV reader
@@ -112,12 +113,12 @@ this line is the record of what the suite below was run against.
    ranked decimals, the Prism-side exclusion was the only thing left, and Phase
    42's probe of the `Series` surface found a temporal arithmetic dtype that
    lied (`timestamp - timestamp` declared a timestamp) plus a duration unit that
-   materialized 1000x small (`shard_issues/arrow-cr.6.md`). Thinnest oracles now:
-   typed frames (`define_schema` round-trips and `S::Row` against
-   `DataFrame#rows`), and `Series` aggregates against their `Expr` spellings
-   (`std`/`var`/`median` exist on one surface and not the other).
+   materialized 1000x small (`shard_issues/arrow-cr.6.md`), and Phase 43 closed
+   the last aggregate gap between `Series` and `Expr`. Thinnest oracle now: typed
+   frames (`define_schema` round-trips, `S::Row` against `DataFrame#rows`, and the
+   verbs a typed frame does not expose).
 4. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
-   26–42, one of which (`is_in`) came from a downstream report. The tag goes on
+   26–43, one of which (`is_in`) came from a downstream report. The tag goes on
    when a consumer needs it, not on a schedule.
 
 **Closed, do not re-open:** hash-based grouping. Measured twice. Before Phase 15
@@ -127,10 +128,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **736 examples**.
-`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**737**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**740**, ~1 min); with both
-set the suite is **741**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **745 examples**.
+`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**746**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**749**, ~1 min); with both
+set the suite is **750**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -143,9 +144,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–42 follow
-them, the last being the `Series` verbs and the shared arithmetic dtype table
-(Phase 42).
+round-trip oracle and `2220ccf` the status-block record; phases 33–43 follow
+them, the last being the `Series` statistical aggregates (Phase 43).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -203,6 +203,7 @@ so a new feature starts from a clean tree.
 | 40 | Column-level expressions (`shift`/`diff`/`rank`) on a chunked frame | **done** |
 | 41 | `rank` accepts decimal columns, now that the kernel ranks every width | **done** |
 | 42 | `Series` verbs: arithmetic, `sort`, `slice`/`head`/`tail`, and one arithmetic dtype table | **done** |
+| 43 | `Series#std`/`#variance`/`#median`, the aggregates `Expr` already had | **done** |
 
 ---
 
@@ -934,16 +935,17 @@ so these wait for the kernel rather than being hand-rolled.
 ### 6.2 `Series` surface
 
 `name`, `dtype`, `size`, `count`, `null_count`, `to_a`, `to_arrow`, `each`,
-`each_chunk`, `sum`, `mean`, `min`, `max`, `unique`, `n_unique`, `[]`/`[]?`,
-`is_null`, `is_in`, `fill_null` (value or `strategy:`), `cast`,
-`sort`, `slice`, `head`, `tail`, element-wise `== != < <= > >=` against another
-series or a scalar, and element-wise arithmetic (`+ - * / %`, unary `-`, series
-or literal).
+`each_chunk`, `sum`, `mean`, `min`, `max`, `std`, `variance`, `median`, `unique`,
+`n_unique`, `[]`/`[]?`, `is_null`, `is_in`, `fill_null` (value or `strategy:`),
+`cast`, `sort`, `slice`, `head`, `tail`, element-wise `== != < <= > >=` against
+another series or a scalar, and element-wise arithmetic (`+ - * / %`, unary `-`,
+series or literal).
 
 All of the above is implemented (Phases 1–4 for the aggregates and access,
 Phase 9b for `is_null`, `fill_null`, `cast` and element-wise `==`, phase 12 for
 the remaining comparison operators and scalar coercion, Phase 39 for
-`fill_null(strategy:)`, Phase 42 for arithmetic and the row-selecting verbs).
+`fill_null(strategy:)`, Phase 42 for arithmetic and the row-selecting verbs,
+Phase 43 for the statistical aggregates).
 Every verb follows the same rule as its expression or frame counterpart —
 arithmetic through `Prism::Coerce.arithmetic_plan` and the same `Arrow` kernels,
 `sort` through `Prism::SortEngine`, `slice`/`head`/`tail` through chunk views —
@@ -3060,6 +3062,49 @@ units materializing the same second.
   had been in `Values` for phases, but nothing reachable produced one, so its
   unit bug never showed. Phase 36 and this phase both found value bugs by adding
   a producer of a dtype the suite could not previously reach.
+
+### Phase 43 — `Series` statistical aggregates (done)
+
+The plan's remaining aggregate gap was a surface one: `Expr` had `std`,
+`variance` and `median`, and `Series` had only `sum`/`mean`/`min`/`max`, so a
+consumer holding a column had to wrap it in a frame to ask the same questions.
+The phase adds the three, and makes the expression path call them, so there is
+one implementation instead of two.
+
+- **`variance(ddof = 1)` / `std(ddof = 1)`** are `Arrow.variance`/`Arrow.stddev`
+  over a `ChunkedArray` of the column's chunks: the kernel merges the per-chunk
+  Welford moments (`Moments::Merge`), so a chunked column is never consolidated
+  and a column with no chunks answers `nil` (a spec pins that — the
+  `#to_arrow` route would raise for that shape). `ddof` defaults to 1, which is
+  Polars' `Series.var`/`std`; the Arrow kernel itself defaults to 0, and
+  `Aggregates` keeps its own default of 1 for the expression path.
+- **`median`** is `Aggregates.median` — filter nulls, sort, average the middle
+  pair — and therefore does consolidate one column, like `Series#unique` and
+  `Expr#median`: a median is global and has no per-chunk merge.
+- **Boolean and `Float16` columns** are widened to `Float64` per chunk (the same
+  rule `Aggregates` already applied to the expression surface), so
+  `col("flag").std` behaves as before and `series.std` agrees with it.
+- `Agg#eval` now delegates `std`/`variance`/`median` to the `Series` methods
+  (as it already did for `sum`/`mean`/`min`/`max`), so the two surfaces cannot
+  drift.
+
+**Acceptance:** `spec/prism/series_verbs_spec.cr` pins the sample and population
+values with nulls, the `nil` cases (too few values, all-null, no chunks), chunk
+merging against the consolidated answer, boolean widening, the median for odd,
+even and chunked inputs, a parity oracle comparing each aggregate with the
+`group_by` expression over the same rows, and the `DtypeError` naming a
+non-numeric column. Suite: 745 examples.
+
+**Notes carried forward:**
+
+- **A surface that only reads a whole column still needs the ChunkedArray
+  entry point.** `Arrow.variance` accepted `ChunkedArray` all along; the
+  `Series` API was the only thing missing, so the phase cost one overload rather
+  than a hand-written moment merge.
+- **The `nil`-for-no-chunks case is the consolidation tripwire.** A spec that
+  answers on a series with zero chunks cannot be going through `#to_arrow`
+  (which raises for that shape), so it pins the zero-copy claim without a
+  benchmark.
 
 ## 13. Testing strategy
 

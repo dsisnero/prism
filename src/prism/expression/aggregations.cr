@@ -98,9 +98,9 @@ module Prism
       in .count_all? then series.size
       in .n_unique?
         Aggregates.count_distinct(array)
-      in .std?      then Aggregates.standard_deviation(array)
-      in .variance? then Aggregates.variance(array)
-      in .median?   then Aggregates.median(array)
+      in .std?      then series.std
+      in .variance? then series.variance
+      in .median?   then series.median
       in .first?, .last?
         raise UnsupportedOperation.new("#{fn.key_name} returns a slice, not a scalar")
       end

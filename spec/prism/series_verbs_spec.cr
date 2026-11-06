@@ -11,11 +11,107 @@ private def chunked(values : Array(Array(Int64)), name = "v")
   Prism::Series.new(name, chunks, Arrow::DataType.int64)
 end
 
+private def chunked_nullable(values : Array(Array(Int64?)), name = "v")
+  chunks = values.map { |part| Arrow::Int64Array.from_nullable(part).as(Arrow::ArrayBase) }
+  Prism::Series.new(name, chunks, Arrow::DataType.int64)
+end
+
 private def empty_series(name = "v")
   Prism::Series.new(name, [] of Arrow::ArrayBase, Arrow::DataType.int64)
 end
 
 describe Prism::Series do
+  describe "statistical aggregates" do
+    it "computes the sample variance and standard deviation, skipping nulls" do
+      values = series([1_i64, 2_i64, nil, 3_i64, 4_i64])
+
+      # mean 2.5, squared deviations 2.25 + 0.25 + 0.25 + 2.25 = 5, / (4 - 1)
+      values.variance.not_nil!.should be_close(5.0 / 3.0, 1e-12)
+      values.std.not_nil!.should be_close(Math.sqrt(5.0 / 3.0), 1e-12)
+    end
+
+    it "takes ddof like Polars (1 by default, 0 for the population)" do
+      values = series([1_i64, 2_i64, 3_i64])
+
+      values.variance(ddof: 0).not_nil!.should be_close(2.0 / 3.0, 1e-12)
+      values.std(ddof: 0).not_nil!.should be_close(Math.sqrt(2.0 / 3.0), 1e-12)
+    end
+
+    it "answers nil when there are too few values" do
+      series([1_i64]).variance.should be_nil
+      series([1_i64]).std.should be_nil
+      series([1_i64]).variance(ddof: 0).should eq(0.0)
+      series([1_i64, nil]).std.should be_nil
+      series([nil, nil]).variance.should be_nil
+      empty_series.variance.should be_nil
+      empty_series.std.should be_nil
+    end
+
+    it "merges chunks instead of consolidating them" do
+      parts = chunked([[1_i64, 2_i64], [3_i64, 4_i64], [5_i64]])
+      whole = series([1_i64, 2_i64, 3_i64, 4_i64, 5_i64])
+
+      parts.variance.not_nil!.should be_close(whole.variance.not_nil!, 1e-12)
+      parts.std.not_nil!.should be_close(whole.std.not_nil!, 1e-12)
+    end
+
+    it "widens boolean and Float16 columns like the expression does" do
+      flag = Prism::Series.new(
+        "f",
+        [Arrow::BooleanArray.from_nullable([true, false, true])] of Arrow::ArrayBase,
+        Arrow::DataType.boolean
+      )
+      # p = 2/3, population variance p(1 - p) = 2/9
+      flag.variance(ddof: 0).not_nil!.should be_close(2.0 / 9.0, 1e-12)
+    end
+
+    it "computes the median, averaging the middle pair when even" do
+      series([3_i64, 1_i64, nil, 2_i64]).median.should eq(2.0)
+      series([4_i64, 1_i64, 2_i64]).median.should eq(2.0)
+      series([4_i64, 1_i64, 2_i64, 3_i64]).median.should eq(2.5)
+      floats = Prism::Series.new(
+        "v",
+        [Arrow::Float64Array.from_values([2.5])] of Arrow::ArrayBase,
+        Arrow::DataType.float64
+      )
+      floats.median.should eq(2.5)
+      empty_series.median.should be_nil
+    end
+
+    it "takes the median of a chunked column" do
+      chunked_nullable([[5_i64, 1_i64], [nil, 3_i64], [2_i64]]).median.should eq(2.5)
+    end
+
+    it "matches the expression aggregate over the same values" do
+      frame = Prism.from_columns({
+        "k" => Arrow::StringArray.from_values(["only", "only", "only", "only"]),
+        "v" => Arrow::Int64Array.from_nullable([1_i64, 2_i64, nil, 4_i64]),
+      })
+
+      aggregated = frame.group_by("k").aggregate(
+        v_std: col("v").std,
+        v_variance: col("v").variance,
+        v_median: col("v").median,
+      )
+
+      aggregated["v_std"].to_a.first.as(Float64).should be_close(frame["v"].std.not_nil!, 1e-12)
+      aggregated["v_variance"].to_a.first.as(Float64).should be_close(frame["v"].variance.not_nil!, 1e-12)
+      aggregated["v_median"].to_a.first.as(Float64).should eq(frame["v"].median)
+    end
+
+    it "refuses a non-numeric column, naming it" do
+      text = Prism::Series.new(
+        "s",
+        [Arrow::StringArray.from_values(["a", "b"])] of Arrow::ArrayBase,
+        Arrow::DataType.utf8
+      )
+
+      expect_raises(Prism::DtypeError, /"s": variance/) { text.variance }
+      expect_raises(Prism::DtypeError, /"s": std/) { text.std }
+      expect_raises(Prism::DtypeError, /"s": median/) { text.median }
+    end
+  end
+
   describe "arithmetic" do
     it "combines two series element-wise, propagating nulls" do
       left = series([1_i64, nil, 3_i64])

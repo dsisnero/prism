@@ -87,6 +87,9 @@ Kernels belong to Arrow; this library's job is to not add copies.
 - `select` / projection — `RecordBatch#project` reuses the columns.
 - `Series#size`, `#count`, `#null_count` — summed from chunk headers.
 - `Series#sum`, `#mean`, `#min`, `#max` — per-chunk kernel, folded scalars.
+- `Series#variance`, `#std` — `Arrow.variance`/`stddev` over a `ChunkedArray`,
+  merging the per-chunk Welford moments; `#median` is global and sorts one
+  consolidated column, as `#unique` does.
 - `Series#+`/`-`/`*`/`/`/`%` and unary `-` — one kernel call per chunk, no
   consolidation unless the operand's chunks do not line up (`#same_chunking?`).
 - `Series#slice` / `#head` / `#tail` — `ArrayBase#slice` per overlapping chunk,

@@ -56,32 +56,71 @@ module Prism
 
     # Sample variance (`ddof` = 1), or `nil` when there are too few values.
     #
-    # This is `Arrow.variance`, a one-pass Welford kernel over the chunk. It
-    # applies exactly the rule this used to apply by hand — nil when
-    # `count <= ddof` — so the four kernel passes and the two full-length
-    # temporaries behind the old `sum((x - mean)^2)` are gone (16.5 ms against
-    # 50.2 ms on 1e6 Float64 with 20% nulls).
+    # This is `Arrow.variance`, a one-pass Welford kernel that merges the
+    # per-chunk moments. It applies exactly the rule this used to apply by hand —
+    # nil when `count <= ddof` — so the four kernel passes and the two
+    # full-length temporaries behind the old `sum((x - mean)^2)` are gone
+    # (16.5 ms against 50.2 ms on 1e6 Float64 with 20% nulls).
     def variance(array : Arrow::ArrayBase, ddof : Int32 = 1) : Float64?
-      Arrow.variance(stats_array(array), Arrow::VarianceOptions.new(ddof: ddof))
+      variance([array], array.data_type, ddof)
+    end
+
+    # Variance over a chunked column, without consolidating it.
+    #
+    # `Arrow.variance` takes a `ChunkedArray` and merges the per-chunk moments
+    # (the pinned `Moments::Merge` formula), so a frame's chunking survives the
+    # aggregate — which is why `Prism::Series` can answer this without calling
+    # `#to_arrow`. A series with no chunks has no values and answers nil.
+    def variance(
+      chunks : Array(Arrow::ArrayBase),
+      dtype : Arrow::DataType,
+      ddof : Int32 = 1,
+    ) : Float64?
+      return nil if chunks.empty?
+
+      Arrow.variance(stats_chunked(chunks, dtype), Arrow::VarianceOptions.new(ddof: ddof))
     end
 
     # Square root of `#variance`, from the same kernel (`Arrow.stddev`).
     def standard_deviation(array : Arrow::ArrayBase, ddof : Int32 = 1) : Float64?
-      Arrow.stddev(stats_array(array), Arrow::VarianceOptions.new(ddof: ddof))
+      standard_deviation([array], array.data_type, ddof)
+    end
+
+    # `#standard_deviation` over a chunked column; see `#variance`.
+    def standard_deviation(
+      chunks : Array(Arrow::ArrayBase),
+      dtype : Arrow::DataType,
+      ddof : Int32 = 1,
+    ) : Float64?
+      return nil if chunks.empty?
+
+      Arrow.stddev(stats_chunked(chunks, dtype), Arrow::VarianceOptions.new(ddof: ddof))
     end
 
     # The variance kernel dispatches the numeric dtypes and the decimals. The two
     # shapes `std` used to accept by widening — `Float16` and boolean — are cast
-    # to Float64 first, which is what the old implementation did for every dtype.
-    private def stats_array(array : Arrow::ArrayBase) : Arrow::ArrayBase
-      case array.data_type.kind
+    # to Float64 per chunk, which is what the old implementation did for every
+    # dtype; `stats_chunked` is the only place that widening happens, so the
+    # array and chunked entry points cannot disagree.
+    private def stats_chunked(
+      chunks : Array(Arrow::ArrayBase),
+      dtype : Arrow::DataType,
+    ) : Arrow::ChunkedArray
+      return Arrow::ChunkedArray.new(chunks, dtype) if stats_native?(dtype)
+
+      widened = chunks.map { |chunk| float_values(chunk).as(Arrow::ArrayBase) }
+      Arrow::ChunkedArray.new(widened, Arrow::DataType.float64)
+    end
+
+    private def stats_native?(dtype : Arrow::DataType) : Bool
+      case dtype.kind
       when .int8?, .int16?, .int32?, .int64?,
            .u_int8?, .u_int16?, .u_int32?, .u_int64?,
            .float32?, .float64?,
            .decimal32?, .decimal64?, .decimal128?, .decimal256?
-        array
+        true
       else
-        float_values(array)
+        false
       end
     end
 

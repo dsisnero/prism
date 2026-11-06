@@ -580,6 +580,45 @@ module Prism
       to_f64(total) / rows.to_f64
     end
 
+    # Variance of the non-null values, or `nil` when there are too few.
+    #
+    # This is Polars' `Series.var(ddof=1)` — the sample variance by default, the
+    # population variance with `ddof: 0` — and the same one-pass Welford kernel
+    # the expression aggregate uses (`Arrow.variance`). The kernel takes a
+    # `ChunkedArray` and merges the per-chunk moments, so the column is never
+    # consolidated. Nulls are skipped and `nil` comes back when
+    # `count <= ddof`.
+    #
+    # Raises `Prism::DtypeError` naming the column when it is not numeric (or
+    # boolean, which the kernel widens).
+    def variance(ddof : Int32 = 1) : Float64?
+      ensure_statistical!("variance")
+      Aggregates.variance(@chunks, @dtype, ddof)
+    end
+
+    # Square root of `#variance`, from the same kernel (`Arrow.stddev`).
+    def std(ddof : Int32 = 1) : Float64?
+      ensure_statistical!("std")
+      Aggregates.standard_deviation(@chunks, @dtype, ddof)
+    end
+
+    # Median of the non-null values, averaging the middle two when even.
+    #
+    # A median is global, so unlike `#sum`/`#mean`/`#variance` this one
+    # consolidates the column (one sort, the same path the expression aggregate
+    # uses). `nil` when there are no values. Raises `Prism::DtypeError` naming
+    # the column when it is not numeric.
+    def median : Float64?
+      unless @dtype.numeric?
+        raise DtypeError.new(
+          "#{@name.inspect}: median requires a numeric column; it is #{@dtype}"
+        )
+      end
+      return nil if size == 0
+
+      Aggregates.median(to_arrow)
+    end
+
     # Smallest non-null value, reduced chunk-by-chunk.
     #
     # Supports numeric, boolean, and string columns; anything else raises
@@ -809,6 +848,18 @@ module Prism
 
       raise DtypeError.new(
         "#{operation} requires a numeric column; #{@name.inspect} is #{@dtype}"
+      )
+    end
+
+    # The statistical kernels take the numeric widths, the decimals, and (after
+    # widening) booleans and `Float16`, which is the set the expression
+    # aggregate has always accepted.
+    private def ensure_statistical!(operation : String) : Nil
+      return if @dtype.numeric? || @dtype.kind.boolean?
+
+      raise DtypeError.new(
+        "#{@name.inspect}: #{operation} requires a numeric or boolean column; " \
+        "it is #{@dtype}"
       )
     end
 

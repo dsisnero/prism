@@ -46,6 +46,8 @@ that is only Polars'.
 | Chained conditional | `.when(c1).then(x1).when(c2).then(x2).otherwise(y)` | `Prism.case_when([{c1, x1}, {c2, x2}], y)` |
 | Set membership | `pl.col("x").is_in(["a", "b"])` | `col("x").is_in(["a", "b"])` |
 | Series membership | `s.is_in(other)` | `series.is_in(values)` |
+| Series variance / std | `s.var(ddof=1)` / `s.std(ddof=1)` | `series.variance(ddof: 1)` / `series.std(ddof: 1)` |
+| Series median | `s.median()` | `series.median` |
 | Series arithmetic | `s + 1`, `s1 * s2` | `series + 1`, `s1 * s2` (same coercion and kernels as `col(...)`) |
 | Series sort | `s.sort(descending=True, nulls_last=True)` | `series.sort(order: :desc, nulls: :last)` (Prism defaults nulls last; pass `nulls: :first` for Polars' default) |
 | Series window | `s.head(n)`, `s.tail(n)`, `s.slice(o, n)` | `series.head(n)`, `series.tail(n)`, `series.slice(o, n)` |

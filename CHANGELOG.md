@@ -54,6 +54,14 @@ All notable changes to this project are documented here. This project adheres to
   `col("x") + ...` exactly (a spec runs seven dtype pairs through both and
   compares dtype and values). A pair with no arithmetic meaning raises
   `Prism::DtypeError` naming the column before any chunk is read.
+- `Series#std(ddof = 1)`, `#variance(ddof = 1)` and `#median`, the statistical
+  aggregates `Expr` already had. `std`/`variance` are `Arrow.stddev`/`variance`
+  over a `ChunkedArray`, so the kernel merges per-chunk moments and a chunked
+  column is never consolidated; `median` is global and sorts one consolidated
+  column, like `#unique`. `ddof` defaults to 1 (Polars' `Series.var`/`std`), and
+  boolean/`Float16` columns widen to `Float64` first. `Agg#eval` delegates to
+  these methods, so the expression and column spellings share one
+  implementation.
 - `Series#sort(order:, nulls:)`, `#slice(offset, length)`, `#head(n)` and
   `#tail(n)`. `sort` uses `Prism::SortEngine` — the strategy behind `sort_by` and
   `group_by` — so a column orders exactly like a one-column frame for every dtype
