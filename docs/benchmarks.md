@@ -69,6 +69,34 @@ the *same* `StringArray` builders for the all-Utf8 case, which is the reader's
 per-cell path, not typed parsing. Inference costs two passes over the file (one
 to infer, one to read), which is why it is ~1.8x the schema-supplied read.
 
+## Fill surface
+
+`fill_null(strategy: :forward/:backward)` (Phase 39) runs Arrow's
+`fill_null_forward`/`fill_null_backward` kernels over each column. Same 1e6-row
+frame with every fifth row nulled in all four columns — the holey frame is built
+once, outside the measurement — best of five with `GC.collect` between runs:
+
+| scenario | best (ms) | median (ms) | out rows | note |
+| --- | ---: | ---: | ---: | --- |
+| fill_null(strategy: :forward) | 247.7 | 260.2 | 1000000 | 4 columns, 200k nulls each |
+| fill_null(strategy: :backward) | 233.2 | 237.4 | 1000000 | same frame |
+| fill_null(0) | 60.6 | 61.0 | 1000000 | value form, fills 3 of 4 columns |
+| lazy fill_null(strategy: :forward) | 244.1 | 248.5 | 1000000 | same work through `Plan::FillNull` |
+
+**A strategy costs ~3x the value form per column** (≈60 ms against ≈20 ms). The
+value form is one `zip` over two bitmap-driven kernels; the fill kernel builds a
+per-row `{source, slot}` mapping and extends the output one slot at a time through
+`MutableArrayData`. The lazy path costs the same, because `Plan::FillNull`
+delegates to the eager verb instead of reimplementing it.
+
+That gap was measured before deciding **not** to report it upstream. On one
+1e6-row `Int64` column the kernel takes 43 ms against 8.5 ms for a naive Crystal
+loop; building gather indices plus one `Arrow.take` measured 54.5 ms (no better),
+and coalescing contiguous runs into one `try_extend` per run measured 32.7 ms —
+1.6x, still nowhere near the hand loop, because the generic `MutableArrayData`
+path dominates. Delegating stays right: a Prism-side loop would materialize per
+row and break the zero-copy policy (§14 of the [plan](../plans/plan.md)).
+
 ## What the numbers say
 
 **Element-wise verbs are free.** `select` and `to_arrow` measure 0 ms because

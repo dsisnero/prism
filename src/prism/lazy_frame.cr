@@ -186,6 +186,17 @@ module Prism
       fill_replacements(targets)
     end
 
+    # Carries the nearest valid value into every column's null slots — the lazy
+    # spelling of `DataFrame#fill_null(strategy:)`.
+    #
+    # The strategy is resolved here, at plan time, so a misspelled symbol raises
+    # before anything is read. It stays a `Plan::FillNull` node rather than a
+    # `WithColumn` per column because the carry crosses batch boundaries; see
+    # `Prism::FillStrategy`.
+    def fill_null(*, strategy : FillStrategy | Symbol) : LazyFrame
+      LazyFrame.new(Plan::FillNull.new(@plan, FillStrategy.from(strategy)))
+    end
+
     # Drops rows with a null in any column, mirroring `DataFrame#drop_nulls`.
     def drop_nulls : LazyFrame
       drop_nulls_on(columns)

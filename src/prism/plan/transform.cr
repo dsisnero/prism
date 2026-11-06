@@ -154,6 +154,43 @@ module Prism
       end
     end
 
+    # Carries the nearest valid value into every column's null slots.
+    #
+    # The value and hash forms of `fill_null` become `WithColumn` over a
+    # `FillNull` expression; the strategy form cannot, because the answer at row
+    # *n* depends on the rest of the column. A node is the smallest thing that
+    # sees whole columns and still lets the optimizer prune below it.
+    class FillNull < Node
+      getter input : Node
+      getter strategy : FillStrategy
+
+      def initialize(@input : Node, @strategy : FillStrategy)
+      end
+
+      # Trailing (`:forward`) or leading (`:backward`) nulls survive, so the
+      # schema is unchanged — dtypes and nullability included.
+      def schema : Arrow::Schema
+        @input.schema
+      end
+
+      def children : Array(Node)
+        [@input]
+      end
+
+      def rebuild(children : Array(Node)) : Node
+        FillNull.new(children[0], @strategy)
+      end
+
+      def execute : DataFrame
+        @input.execute.fill_null(strategy: @strategy)
+      end
+
+      def describe(io : IO, indent : Int) : Nil
+        line(io, indent, "FillNull #{@strategy.label}")
+        describe_children(io, indent)
+      end
+    end
+
     # Drops duplicate rows by key.
     class Distinct < Node
       getter input : Node

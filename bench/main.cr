@@ -47,6 +47,7 @@ module Bench
     clustered(frame)
     csv(frame)
     lazy(frame)
+    fill(frame)
 
     puts
     FILES.each { |(path, mebibytes)| puts "File: #{path} (#{mebibytes.round(1)} MiB)" }
@@ -262,6 +263,38 @@ module Bench
         .head(10)
         .collect
     end
+  end
+
+  # The forward/backward fill kernels (Phase 39), which are column stateful: the
+  # value at row *n* depends on the rest of the column, so they are a verb rather
+  # than an expression. The holey frame is built once, outside the measurements;
+  # the value form is the same-frame comparison, since it fills by constant.
+  private def fill(frame : Prism::DataFrame) : Nil
+    nulled = with_holes(frame)
+
+    timed("fill_null(strategy: :forward)", "every 5th row null, 4 columns") do
+      nulled.fill_null(strategy: :forward)
+    end
+
+    timed("fill_null(strategy: :backward)", "same frame") do
+      nulled.fill_null(strategy: :backward)
+    end
+
+    timed("fill_null(0)", "same frame, value form fills 3 of 4") do
+      nulled.fill_null(0)
+    end
+  end
+
+  # Every fifth row null in every column. The mask reads a row index rather than
+  # one of the columns, so nulling the columns cannot move it.
+  private def with_holes(frame : Prism::DataFrame) : Prism::DataFrame
+    indexed = frame.with_row_index
+    mask = (col("index") % lit(5_i64)) == lit(0_i64)
+    holes = frame.column_names.reduce(indexed) do |acc, name|
+      acc.with_column(name, Prism.if_else(mask, lit(nil), col(name)))
+    end
+
+    holes.drop("index")
   end
 
   # --- fixtures -----------------------------------------------------------

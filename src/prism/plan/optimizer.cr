@@ -101,6 +101,11 @@ module Prism
       when Plan::Distinct
         needed = required | node.keys.to_set
         Plan::Distinct.new(prune_projections(node.input, needed), node.keys, node.slice)
+      when Plan::FillNull
+        # Columns are all that a fill can change, so the requirement passes
+        # through unchanged. No limit pushdown: `:backward` reads rows *after*
+        # the window, so cutting the input would change the answer.
+        Plan::FillNull.new(prune_projections(node.input, required), node.strategy)
       when Plan::Limit
         Plan::Limit.new(
           prune_projections(node.input, required), node.offset, node.count

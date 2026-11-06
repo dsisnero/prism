@@ -60,6 +60,7 @@ that is only Polars'.
 | Diff | `pl.col("x").diff(1)` | `col("x").diff(1)` |
 | Rank | `pl.col("x").rank()` | `col("x").rank` |
 | Fill nulls | `pl.col("x").fill_null(0)` | `col("x").fill_null(0)` (or the `df.fill_null(0)` verb) |
+| Fill by direction | `pl.col("x").fill_null(strategy="forward")` | `series.fill_null(strategy: :forward)`, `df.fill_null(strategy: :forward)` (no `Expr` form — see below) |
 | Null mask | `pl.col("x").is_null()` | `col("x").is_null` |
 | Cast | `pl.col("x").cast(pl.Int64)` | `col("x").cast(Arrow::DataType.int64)` (strict by default; `strict: false` nulls instead of raising) |
 | Negate | `~expr` / `.not()` | `.not` (Crystal's `!` cannot be overloaded) |
@@ -106,6 +107,24 @@ the common mixed frame. Prism skips what it cannot fill — the wording its docs
 always used, "every column that can accept the value" — and the per-column form,
 `Series#fill_null` and `Expr#fill_null` are strict, so a mistake still surfaces
 whenever you name the column.
+
+**`fill_null(strategy:)` is a column verb, not an expression.** Polars spells
+direction fill as `pl.Expr.fill_null(strategy="forward")`; Prism puts the keyword
+on `Series`, `DataFrame` and `LazyFrame` only. The reason is the carry: the value
+at row *n* depends on the nearest valid row on that side of the *whole column*,
+and Prism evaluates an expression one chunk at a time with no state to keep
+between chunks (expressions are values — plan principle 5). The `LazyFrame` form
+is a `Plan::FillNull` node for the same reason, and it is the only fill node the
+optimizer will not push a limit below: `:backward` reads rows after the window.
+
+Four rules come from Arrow's `fill_null_forward`/`fill_null_backward` kernels
+rather than from Prism: a leading null survives `:forward` and a trailing null
+survives `:backward` (so dtypes and nullability are unchanged); the carry crosses
+batch boundaries; a column that holds no nulls is skipped without a kernel call;
+and a dtype with no kernel at the pin (list, struct, map, union, run-end-encoded,
+dictionary) raises `Prism::DtypeError` naming the column instead of leaving the
+holes silently in place. Polars' `limit:` argument on forward/backward fill is not
+modelled.
 
 **Duplicate column names are rejected, which is stricter than Polars in one
 place.** `rename` matches Polars (`DuplicateError` when the target name is taken),

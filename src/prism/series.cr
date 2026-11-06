@@ -98,6 +98,9 @@ module Prism
     end
 
     # Replaces nulls, keeping this column's dtype.
+    #
+    # For a direction instead of a value — Polars' `fill_null(strategy=...)` —
+    # see the `strategy:` overload below.
     def fill_null(value : Value) : Series
       # The same rule the frame-wide verb applies: a replacement has to fit the
       # column's family, or a string column would be "filled" with 0 and become
@@ -120,6 +123,54 @@ module Prism
       end
 
       Series.new(@name, chunks, @dtype)
+    end
+
+    # Carries the nearest valid value into null slots: the last one forward, or
+    # the next one backward.
+    #
+    # This differs from `#fill_null(value)` in three ways, all of them Arrow's
+    # kernel contract (`Arrow.fill_null_forward`/`fill_null_backward`):
+    #
+    # - it is column stateful, so the carry crosses chunk boundaries — a leading
+    #   null in the second chunk borrows from the first;
+    # - it never invents a value at the edges, so leading nulls survive
+    #   `:forward` and trailing nulls survive `:backward` (and are why the
+    #   column's nullability is unchanged);
+    # - it dispatches on the dtype, so a dtype with no kernel (list, struct, map,
+    #   union, run-end, dictionary) raises `Prism::DtypeError` naming the column
+    #   instead of silently leaving the nulls in place. Cast or decode the column
+    #   first.
+    #
+    # ```
+    # readings["value"].fill_null(strategy: :forward)
+    # ```
+    def fill_null(*, strategy : FillStrategy | Symbol) : Series
+      resolved = FillStrategy.from(strategy)
+      # `logical_null_count`, so a dictionary (a code pointing at a null value) or
+      # a run-end array (no top-level bitmap) is not skipped when it does have
+      # holes — and stays unread when it does not.
+      return self if @chunks.all? { |chunk| chunk.logical_null_count == 0 }
+
+      chunked = Arrow::ChunkedArray.new(@chunks, @dtype)
+      filled = begin
+        case resolved
+        when .forward?
+          Arrow.fill_null_forward(chunked)
+        else
+          Arrow.fill_null_backward(chunked)
+        end
+      rescue error : Arrow::ArrowError
+        # The kernel's message names the dtype but not which column, and a
+        # frame-wide fill can be looking at dozens, so add the missing half.
+        raise DtypeError.new(
+          "cannot fill #{@name.inspect} (#{@dtype}) with strategy " \
+          "#{resolved}: #{error.message}"
+        )
+      end
+
+      # The kernel keeps one output chunk per input chunk, so the frame's
+      # chunking (one batch per chunk) survives the fill.
+      Series.new(@name, filled.chunks, @dtype)
     end
 
     # Whether each value is in `values`, as a boolean column — the mask form of

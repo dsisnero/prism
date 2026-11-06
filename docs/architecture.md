@@ -222,6 +222,17 @@ the documented "every column that can accept the value" and skips the rest, whic
 is the only way the convenience form works on a mixed frame — the strict path is
 the per-column one, and it is strict everywhere (`Series`, `Expr`, named hash).
 
+`fill_null(strategy: :forward/:backward)` is a different shape and lives one
+layer down. The value forms are expressions because each output value depends on
+its own input value; a strategy's output depends on the nearest valid row of the
+whole column, and the carry crosses batch boundaries. An expression sees one
+chunk and must stay a value (principle 5), so the strategy form is a **column
+verb**: `Series#fill_null(strategy:)` hands its chunks to Arrow's
+`fill_null_forward`/`fill_null_backward` as a `ChunkedArray`, and `DataFrame`
+runs that per column, reusing the untouched arrays for columns with no nulls.
+`LazyFrame` spells it as `Plan::FillNull`, and that node is the one place the
+optimizer refuses a limit pushdown — `:backward` reads past the window.
+
 Boolean `and`/`or` use Arrow's Kleene kernels: a known `false` wins over null in
 AND, matching SQL and Polars. Negation is `.not` — Crystal's `!` is a
 pseudo-method and cannot be overloaded. `&`/`|` are available but bind tighter
@@ -309,6 +320,12 @@ may hold no nulls, so the worst case is a schema that is looser than the data. T
 opposite mistake is fatal — a field declared non-null that holds a null makes
 `Arrow::RecordBatch.try_new` raise from inside Arrow, naming no verb.
 
+The strategy form of `fill_null` is outside that rule for a reason: whether a
+leading (`:forward`) or trailing (`:backward`) null survives depends on the data,
+not on the expression, so the field keeps its input flag and `Plan::FillNull`
+reports the same schema without reading anything. That keeps lazy and eager
+identical, which is the property `Prism.output_field` exists to protect.
+
 That is why **a cast never invents nulls** unless asked. `Arrow.cast` is a safe
 cast: `"abc"` to `Int64`, `300` to `Int8` and `NaN` to `Int64` all become null.
 `Prism::Coerce.cast_exact` counts the nulls the kernel added and raises
@@ -379,7 +396,7 @@ Eager verbs split into two groups by cost:
 
 | Group | Verbs | Effect |
 | --- | --- | --- |
-| Element-wise | `select`, `filter`, `with_column(s)`, `drop`, `rename`, `cast`, `fill_null`, `drop_nulls`, `with_row_index` | map over chunks, preserve chunking, reuse untouched arrays |
+| Element-wise | `select`, `filter`, `with_column(s)`, `drop`, `rename`, `cast`, `fill_null`, `fill_null(strategy:)`, `drop_nulls`, `with_row_index` | map over chunks, preserve chunking, reuse untouched arrays |
 | Row-reordering | `sort_by`, `sort_by_slice`, `distinct` | collapse to one batch, since the output row set differs |
 
 A frame's column names are unique, and every verb that builds a schema by name

@@ -176,6 +176,8 @@ module Prism
     end
 
     # Replaces nulls in every column that can accept `value`.
+    #
+    # The `strategy:` overload below fills by direction instead of by value.
     def fill_null(value : LiteralInput) : DataFrame
       replacement = Prism.lit(value)
       literal_dtype = replacement.dtype(@schema)
@@ -198,6 +200,63 @@ module Prism
       end
 
       fill_replacements(targets)
+    end
+
+    # Carries the nearest valid value into the null slots of **every** column:
+    # the last value going `:forward`, the next one going `:backward`.
+    #
+    # This is Polars' `fill_null(strategy="forward")`. It is a separate form
+    # from the value and hash forms because the answer at row *n* depends on the
+    # rest of the column rather than on a constant, so it runs the column-level
+    # kernel (`Series#fill_null(strategy:)`) instead of building a `FillNull`
+    # expression per column — see `Prism::FillStrategy`.
+    #
+    # Two consequences worth knowing:
+    #
+    # - leading nulls stay null under `:forward`, trailing nulls stay null under
+    #   `:backward`, so the schema (dtypes and nullability) is unchanged;
+    # - a column with no kernel at the pin — list, struct, map, union,
+    #   run-end-encoded or dictionary — raises `Prism::DtypeError` naming it,
+    #   even when the strategy could in principle apply. Cast or decode it first.
+    #   A column that holds no nulls is skipped, so a nested column costs
+    #   nothing until it actually has holes.
+    #
+    # ```
+    # df.fill_null(strategy: :forward)
+    # ```
+    def fill_null(*, strategy : FillStrategy | Symbol) : DataFrame
+      resolved = FillStrategy.from(strategy)
+
+      # Only the columns that actually have nulls are worth a kernel call; the
+      # rest keep their existing arrays (and a frame with no nulls is untouched).
+      # `logical_null_count`, not `null_count`: a dictionary can decode to a null
+      # through a code that points at a null value, and a run-end array carries
+      # logical nulls without a top-level bitmap. Either way the kernel has no
+      # branch for the dtype and would raise, which is the answer we want when
+      # holes are visible and not when they are not.
+      replacements = {} of Int32 => Array(Arrow::ArrayBase)
+      @schema.fields.each_with_index do |field, index|
+        chunks = @batches.map { |batch| batch.columns[index] }
+        next unless chunks.any? { |chunk| chunk.logical_null_count > 0 }
+
+        series = Series.new(field.name, chunks, field.data_type)
+        replacements[index] = series.fill_null(strategy: resolved).chunks
+      end
+
+      return self if replacements.empty?
+
+      batches = @batches.map_with_index do |batch, row|
+        # Batch `n` contributes chunk `n` of every column, which is the
+        # alignment `Series` was built from, so the filled chunks line back up.
+        columns = batch.columns.map_with_index do |column, index|
+          filled = replacements[index]?
+          filled ? filled[row] : column
+        end
+
+        Arrow::RecordBatch.try_new(@schema, columns)
+      end
+
+      DataFrame.new(@schema, batches)
     end
 
     # Prepends a zero-based row index column.

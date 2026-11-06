@@ -11,6 +11,7 @@ require "parquet-cr"
 
 require "./prism/error"
 require "./prism/values"
+require "./prism/fill"
 require "./prism/series"
 require "./prism/dataframe"
 require "./prism/construction"
