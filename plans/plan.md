@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(680 examples, ~30 s warm). The table below is the only place that tracks status;
+(700 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -48,9 +48,11 @@ Phase 33 CSV schema-by-name fix, the Phase 34 lazy call-shape parity and the
 Phase 35 `cast(strict: false)` opt-out and the Phase 36 value coverage for the view,
 run-end and wide-decimal dtypes, and the Phase 37 expression layer over the
 kernels `arrow-cr` already ships, and the Phase 38 case/trim expressions plus the
-`std`/`var` delegation, and the Phase 39 `fill_null(strategy:)` over Arrow's
-forward/backward kernels. Phases 0–39 are closed apart from the cosmetic local
-folder rename.
+`std`/`var` delegation, the Phase 39 `fill_null(strategy:)` over Arrow's
+forward/backward kernels, and the Phase 40 column-level expressions
+(`shift`/`diff`/`rank` on a chunked frame, plus the two optimizer rewrites that
+were moving work across them). Phases 0–40 are closed apart from the cosmetic
+local folder rename.
 
 **Dependencies verified against:** `arrow-cr` `ca106f2` (bumped 2026-11-05 from
 `064ece4`: 55 commits, and the big one — the **C++ extension track** landed chunks
@@ -108,13 +110,14 @@ this line is the record of what the suite below was run against.
 3. **A new Prism phase starts from a probe.** The method that keeps finding real
    bugs is one screen of calls across a surface the oracles do not reach — Phase
    27 probed dtypes, 28–30 verbs, 31 schemas, 32 the reader/writer round-trip, 33
-   the IO options, 36 the dtypes `arrow-cr` gained later. Thinnest oracles now:
-   `Series` verbs (no arithmetic, `sort`, `head`/`tail` — a feature gap rather than
-   a failing case), typed frames (`define_schema` round-trips and `S::Row` against
-   `DataFrame#rows`), and the new expression nodes under a *chunked* frame (every
-   kernel wrapper was exercised on a single batch).
+   the IO options, 36 the dtypes `arrow-cr` gained later, and Phase 40 the
+   expression nodes under a *chunked* frame, which is where the bugs Phase 40
+   closed came from. Thinnest
+   oracles now: `Series` verbs (no arithmetic, `sort`, `head`/`tail` — a feature
+   gap rather than a failing case) and typed frames (`define_schema` round-trips
+   and `S::Row` against `DataFrame#rows`).
 4. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
-   26–37, one of which (`is_in`) came from a downstream report. The tag goes on
+   26–40, one of which (`is_in`) came from a downstream report. The tag goes on
    when a consumer needs it, not on a schedule.
 
 **Closed, do not re-open:** hash-based grouping. Measured twice. Before Phase 15
@@ -124,10 +127,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **680 examples**.
-`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**681**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**684**, ~1 min); with both
-set the suite is **685**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **700 examples**.
+`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**701**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**704**, ~1 min); with both
+set the suite is **705**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -140,8 +143,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–39 follow
-them, the last being `fill_null(strategy:)` over the forward/backward kernels.
+round-trip oracle and `2220ccf` the status-block record; phases 33–40 follow
+them, the last being the column-level expression fix.
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -196,6 +199,7 @@ so a new feature starts from a clean tree.
 | 37 | Expressions over the kernels that already exist (string, temporal, shift/diff/rank) | **done** |
 | 38 | Use the kernels `ca106f2` landed: string case/trim, and `std`/`var` delegation | **done** |
 | 39 | `fill_null(strategy:)`: forward/backward fill over Arrow's kernels | **done** |
+| 40 | Column-level expressions (`shift`/`diff`/`rank`) on a chunked frame | **done** |
 
 ---
 
@@ -917,7 +921,7 @@ UserSchema.schema                             # => Arrow::Schema
 | Conditional | `if_else`, `case_when` |
 | Aggregate | `sum min max mean count count_all n_unique first last std var median` |
 | Naming | `alias(name)` |
-| Introspection | `dtype(schema)`, `nullable?(schema)`, `columns : Array(String)`, `key`, `same_as?(other)` |
+| Introspection | `dtype(schema)`, `nullable?(schema)`, `column_level?`, `columns : Array(String)`, `key`, `same_as?(other)` |
 
 Not implemented, and not expressible without a kernel `arrow-cr` does not have:
 `// ** abs round floor ceil sqrt pow log exp clip`, and of the string transforms
@@ -2843,6 +2847,83 @@ fill. Suite: 679 examples.
   catastrophic; it was a debug build. The release number is 43 ms, which is a
   different decision entirely (record, don't file).
 
+### Phase 40 — column-level expressions on a chunked frame (done)
+
+The next item on the plan's own "thinnest oracle" list was the expression layer
+under a *chunked* frame: every kernel wrapper had only ever been exercised on a
+single batch. One screen of calls found the whole class broken.
+
+**The bug.** `shift`, `diff` and `rank` were evaluated one chunk at a time, so
+each batch restarted the window:
+
+```text
+                     single batch        two batches (before)
+shift(1)   [10,20,30,40]  [nil,10,20,30]   [nil,10,nil,30]
+shift(-1)                 [20,30,40,nil]   [20,nil,40,nil]
+rank                      [1,2,3,4]        [1,2,1,2]
+```
+
+These are column-level: the value at row *n* depends on rows the chunk may not
+hold. `Expr#column_level?` now says so — structurally, so a node is column-level
+when any child is, which covers `diff` (`self - shift(1)`), `(col * 2).shift(1)`
+and an alias without listing parents. `Shift` and `Rank` are the leaves that
+return `true`.
+
+The verbs that map over batches consolidate once when an expression is
+column-level (`DataFrame#consolidated_for`): `select`, `with_column` and `filter`
+(`remove` inherits it). `sort_by` and `group_by` already ran on `to_arrow`, and
+`fill_null(strategy:)` is its own node. The output of such a verb is a single
+batch — the same trade `sort_by` makes, and the price of a correct answer. Two
+specs pin that a row-local expression still keeps its chunking, so this does not
+quietly consolidate every pipeline.
+
+**Two optimizer rewrites were also wrong**, and only reachable once
+column-level expressions existed:
+
+- **Filter pushdown** moved a filter below a `WithColumn`/`Select` that computes
+  a column-level expression, so the computation saw only the surviving rows: a
+  shift of a filtered column instead of the filtered shift. Both crossings now
+  refuse (`push_down_filter`, `can_push_past_select?`).
+- **Limit pushdown** did the same, which changes `rank` (a rank of the first *n*
+  rows is not the first *n* rows of a whole-column rank) and a backward `shift`.
+  `push_limit_into` now returns `nil` through a column-level `Select`/`WithColumn`.
+
+A column-level conjunct also never becomes a Parquet `RowFilter`, because the
+reader runs a predicate one row group at a time; it stays in the `Filter` node
+above the scan, which consolidates.
+
+**A third bug fell out of the same walk.** `push_down_filter` decided which
+conjuncts were pushed with `pushable.includes?(conjunct)`. `Expr#==` builds a
+comparison expression and `Array#includes?` only asks for truthiness — any
+non-nil object is truthy — so *every* conjunct counted as pushed and the
+un-pushable ones were silently dropped. The original code could not reach the
+bug (every conjunct was pushable, so dropping the "rest" was correct), which is
+exactly why it survived; `column_level?` made it reachable on day one. `rest` is
+computed from canonical `key`s now, and the trap is in
+[docs/coding-guidelines.md](../docs/coding-guidelines.md).
+
+**Acceptance:** `spec/prism/column_level_spec.cr` compares each verb against the
+single-batch answer (shift in both directions, `diff`, `rank` ascending and with
+ties across the boundary, `with_column`, `filter`, `remove`, `sort_by`,
+`group_by`), checks the structural rule, checks that a row-local expression still
+keeps its chunks, that the lazy plan matches eager, that a shifted predicate
+stays out of the Parquet scan while the row-local half is still pushed, that a
+filter and a limit are not moved below a column-level node, and that an ordinary
+filter still reaches the scan. Suite: 700 examples.
+
+**Notes carried forward:**
+
+- **The probe found what the specs could not.** Every existing shift/rank spec
+  used a one-batch frame, so the wrong answer was never observed. The cheap
+  invariant — *the same rows in two batches must answer like one batch* — is now
+  pinned for this family, and it is the shape to reach for on any future
+  row-dependent node.
+- **Correctness first, then the optimizer.** The pushdown bugs were invisible
+  until the evaluation bug was fixed: with per-chunk semantics the answers agreed
+  by accident. When adding a node that reads more than its row, check every
+  rewrite that moves work across it — filter, limit, predicate pushdown — not
+  just the evaluator.
+
 ## 13. Testing strategy
 
 - Spec layout mirrors `src/prism/`. See
@@ -2877,6 +2958,7 @@ These are the only places allowed to allocate or materialize:
 | `DataFrame#to_s`, display | formatting needs per-value strings |
 | Parquet/CSV/IPC writers | encoding walks values |
 | `filter`, `sort_by`, `group_by`, `join` | the output is a different row set (Arrow semantics) |
+| `shift`/`diff`/`rank` on a chunked frame | column-level, so one `concat_batches` folds the batches first (Phase 40) |
 
 ### What never allocates
 

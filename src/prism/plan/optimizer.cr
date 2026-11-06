@@ -147,10 +147,20 @@ module Prism
       when Plan::ScanParquet
         available = input.full_schema.fields.map(&.name)
         conjuncts = Plan.conjuncts(expr)
+        # A column-level conjunct (`shift`, `rank`) must not be pushed: the
+        # reader runs the predicate batch by batch, and those expressions read
+        # across the whole column. It stays in the `Filter` above the scan, which
+        # evaluates it on one consolidated frame.
         pushable = conjuncts.select do |conjunct|
-          conjunct.columns.all? { |name| available.includes?(name) }
+          !conjunct.column_level? &&
+            conjunct.columns.all? { |name| available.includes?(name) }
         end
-        rest = conjuncts.reject { |conjunct| pushable.includes?(conjunct) }
+        # `Expr#==` builds a comparison expression and `Array#includes?` only asks
+        # for truthiness, so `pushable.includes?(conjunct)` answers `true` for any
+        # non-empty list and would drop the unpushable conjuncts. Compare the
+        # canonical keys, which is also the right notion of "the same conjunct".
+        pushed_keys = pushable.map(&.key).to_set
+        rest = conjuncts.reject { |conjunct| pushed_keys.includes?(conjunct.key) }
 
         scan = pushable.empty? ? input : input.with_predicates(pushable)
         remainder = Plan.combine(rest)
@@ -162,7 +172,10 @@ module Prism
           Plan::Filter.new(input, expr)
         end
       when Plan::WithColumn
-        if expr.columns.includes?(input.name)
+        # A filter cannot move below a column-level computation: the computation
+        # would then see only the surviving rows. `col("v").shift(1)` filtered
+        # first is not the filtered shift — it is a shift of a shorter column.
+        if expr.columns.includes?(input.name) || input.expr.column_level?
           Plan::Filter.new(input, expr)
         else
           Plan::WithColumn.new(
@@ -175,9 +188,13 @@ module Prism
     end
 
     # A projection can only be crossed when every referenced column passes
-    # through unchanged, i.e. appears as a bare `Col`.
+    # through unchanged, i.e. appears as a bare `Col`, and when nothing in it is
+    # column-level — a filter below `col("v").rank` would rank the surviving rows
+    # instead of filtering a whole-column rank.
     # `select` cannot be a parameter name: it is a Crystal keyword.
     private def can_push_past_select?(expr : Expr, projection : Plan::Select) : Bool
+      return false if projection.exprs.any?(&.column_level?)
+
       passthrough = projection.exprs.compact_map do |projected|
         projected.is_a?(Col) ? projected.as(Col).name : nil
       end
@@ -190,11 +207,21 @@ module Prism
       when Plan::ScanParquet
         node.with_limit(offset, count)
       when Plan::Select
+        # A window cannot move below a column-level computation for the same
+        # reason a filter cannot: `rank` or a backward `shift` of the first n rows
+        # is not the first n rows of the whole-column answer.
+        return nil if node.exprs.any?(&.column_level?)
+
         pushed = push_limit_into(node.input, offset, count)
         pushed ? Plan::Select.new(pushed, node.exprs) : nil
       when Plan::WithColumn
+        return nil if node.expr.column_level?
+
         pushed = push_limit_into(node.input, offset, count)
         pushed ? Plan::WithColumn.new(pushed, node.name, node.expr) : nil
+      when Plan::FillNull
+        # `:backward` reads rows past the window, so a fill is not prefix-local.
+        nil
       when Plan::Sort
         node.with_slice(compose_slice(node.slice, offset, count))
       when Plan::GroupBy

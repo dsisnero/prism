@@ -3,7 +3,9 @@ module Prism
   #
   # A frame owns one schema and one or more batches, all of which must share
   # that schema. Element-wise operations map over the batches and keep the
-  # chunking; operations that reorder rows collapse them later.
+  # chunking; operations that reorder rows collapse them later, and a
+  # column-level expression (`shift`, `rank`) collapses them first because it
+  # reads the whole column.
   class DataFrame
     getter schema : Arrow::Schema
 
@@ -150,6 +152,21 @@ module Prism
       return @batches.first if @batches.size == 1
 
       Arrow.concat_batches(@schema, @batches)
+    end
+
+    # The input a verb's expressions need: this frame, or a one-batch copy when
+    # one of them is column-level and the frame is chunked.
+    #
+    # `select`, `with_column` and `filter` evaluate one chunk at a time, which is
+    # right for a row-local expression and wrong for `shift`/`diff`/`rank` — those
+    # read the whole column, so a chunked frame has to become one batch first.
+    # The output is then a single batch, the same trade `sort_by` and `group_by`
+    # already make (`Prism::Expr#column_level?`).
+    protected def consolidated_for(exprs : Enumerable(Expr)) : DataFrame
+      return self if @batches.size <= 1
+      return self unless exprs.any?(&.column_level?)
+
+      DataFrame.new(@schema, [to_arrow])
     end
 
     # First `n` rows. Returns `self` when `n` covers the whole frame.

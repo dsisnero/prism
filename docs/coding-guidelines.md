@@ -76,6 +76,10 @@ also avoids name collisions when `arrow-cr` adds types.
 - `Expr#==` deliberately returns `Expr`, not `Bool`. Never rely on `==` for
   truthiness, never use `Expr` as a `Hash` key, and never write `should eq` on
   an expression (any non-nil object is truthy). Use `same_as?` or `key`.
+  The same trap hides in `Array#includes?`: it only asks for truthiness, so
+  `exprs.includes?(expr)` is `true` for any non-empty list — compare `key`s when
+  a collection of expressions needs membership (it silently dropped an
+  un-pushable conjunct in the optimizer until Phase 40).
 - `&` binds tighter than `==` in Crystal. Boolean expression composition needs
   parentheses; prefer `Expr#and` / `Expr#or` in new code.
 - `ArrayBase` is not `Enumerable` and has no `to_a`. Use `Prism::Values` for

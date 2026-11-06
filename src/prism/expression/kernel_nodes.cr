@@ -415,6 +415,12 @@ module Prism
       @offset != 0 || @operand.nullable?(schema)
     end
 
+    # `shift` reaches across rows, so it needs the whole column (see
+    # `Expr#column_level?`).
+    def column_level? : Bool
+      true
+    end
+
     def eval(ctx : EvalContext) : Datum
       Arrow.shift(Datums.array(ctx.evaluate(@operand), ctx), @offset)
     end
@@ -455,6 +461,12 @@ module Prism
 
     def nullable?(schema : Arrow::Schema) : Bool
       false
+    end
+
+    # A rank orders the whole column, so it needs one batch (see
+    # `Expr#column_level?`).
+    def column_level? : Bool
+      true
     end
 
     def eval(ctx : EvalContext) : Datum

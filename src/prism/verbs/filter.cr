@@ -22,7 +22,10 @@ module Prism
       types = TypeCache.new(@schema)
       duplicates = Cse.duplicate_keys([expr])
 
-      filtered = @batches.map do |batch|
+      # A column-level predicate (`col("v").shift(1) > x`) reads the whole
+      # column, so a chunked input is consolidated once; the output is one batch.
+      input = consolidated_for([expr])
+      filtered = input.batches.map do |batch|
         ctx = EvalContext.new(batch, types, duplicates)
         predicate = Datums.boolean_array(ctx.evaluate(expr), ctx)
         filter_batch(batch, predicate)

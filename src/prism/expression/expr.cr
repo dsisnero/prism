@@ -194,6 +194,24 @@ module Prism
       [] of String
     end
 
+    # Whether the expression reads whole columns rather than single rows.
+    #
+    # `shift`, `diff` and `rank` do: the value at row *n* depends on rows the
+    # chunk may not contain, so evaluating them one chunk at a time restarts the
+    # window at every batch boundary — `shift(1)` on two batches nulls the first
+    # row of each, and `rank` starts again at 1. The rule is structural, so a
+    # node is column-level when any child is; that covers `diff` (which is
+    # `self - shift(1)`) and `(col * 2).shift(1)` without listing every parent.
+    #
+    # The eager verbs that evaluate expressions one batch at a time (`select`,
+    # `with_column`, `filter`) consolidate their input when this is true;
+    # `sort_by` and `group_by` already work on one batch. A Parquet scan never
+    # receives such a conjunct as a pushed-down predicate, because the reader
+    # runs it batch by batch — see `Prism::Optimizer.push_predicates`.
+    def column_level? : Bool
+      children.any?(&.column_level?)
+    end
+
     # True for a constant. Used to choose which side of an operation to cast
     # (see `Prism::Coerce.target`).
     def literal? : Bool

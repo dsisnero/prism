@@ -18,7 +18,10 @@ module Prism
       schema = Arrow::Schema.new(fields)
 
       duplicates = Cse.duplicate_keys([expr])
-      batches = @batches.map do |batch|
+      # A column-level expression (`shift`, `rank`) reads the whole column, so a
+      # chunked input is consolidated once; the output is one batch.
+      input = consolidated_for([expr])
+      batches = input.batches.map do |batch|
         ctx = EvalContext.new(batch, types, duplicates)
         values = Datums.array(ctx.evaluate(expr), ctx)
         columns = batch.columns.dup

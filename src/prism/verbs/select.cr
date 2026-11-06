@@ -38,7 +38,10 @@ module Prism
       end
       schema = Arrow::Schema.new(fields)
 
-      projected = @batches.map do |batch|
+      # A column-level expression (`shift`, `rank`) reads the whole column, so a
+      # chunked input is consolidated once; the output is one batch.
+      input = consolidated_for(list)
+      projected = input.batches.map do |batch|
         ctx = EvalContext.new(batch, types, duplicates)
         columns = list.map do |expr|
           if expr.is_a?(Col)

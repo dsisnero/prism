@@ -392,12 +392,30 @@ turns its null bits into `true`, for the same reason.
 
 ## Verbs
 
-Eager verbs split into two groups by cost:
+Eager verbs split into three groups by cost:
 
 | Group | Verbs | Effect |
 | --- | --- | --- |
 | Element-wise | `select`, `filter`, `with_column(s)`, `drop`, `rename`, `cast`, `fill_null`, `fill_null(strategy:)`, `drop_nulls`, `with_row_index` | map over chunks, preserve chunking, reuse untouched arrays |
 | Row-reordering | `sort_by`, `sort_by_slice`, `distinct` | collapse to one batch, since the output row set differs |
+| Column-level | `shift`, `diff`, `rank` inside `select`/`with_column`/`filter` | collapse to one batch, since the value at row *n* depends on other rows |
+
+`Expr#column_level?` is what marks the third group. It is structural — a node is
+column-level when any child is — so `diff` (which is `self - shift(1)`) and
+`(col("v") * 2).shift(1)` are covered without listing every parent. Evaluating
+those one chunk at a time restarts the window at every batch boundary:
+`shift(1)` on two batches used to null the first row of each and `rank` used to
+start again at 1, so a chunked frame answered differently from the same rows in
+one batch. `select`, `with_column` and `filter` therefore consolidate their input
+when an expression is column-level (`DataFrame#consolidated_for`); `sort_by` and
+`group_by` already work on one batch.
+
+The optimizer has to respect the same rule, because it moves work across nodes:
+a filter or a limit must not be pushed below a column-level computation, and a
+column-level conjunct must not become a Parquet row filter (the reader runs it
+one row group at a time). All three are guarded, with specs that compare the
+optimized answer against the eager one *and* check that an ordinary predicate is
+still pushed.
 
 A frame's column names are unique, and every verb that builds a schema by name
 enforces it: `select` (a repeated name or a colliding alias), `rename` (on the
@@ -468,7 +486,10 @@ Pass order, mirroring Polars:
 2. **Predicate pushdown** — `&`-conjuncts are split, each is pushed as far as it
    can go, and scan-compatible ones become `RowFilter` predicates. A projection
    is crossed only when every referenced column passes through as a bare `Col`;
-   a `WithColumn` blocks a predicate that reads the column it computes.
+   a `WithColumn` blocks a predicate that reads the column it computes. Nothing
+   is pushed past a **column-level** expression (`shift`/`diff`/`rank`), and such
+   a conjunct never becomes a `RowFilter`: the reader runs a predicate one row
+   group at a time, and those expressions read the whole column.
 3. **Projection pruning** — required columns flow down from the root; the scan
    keeps only those plus the columns its pushed predicates need. Unused
    `WithColumn` nodes disappear entirely, and unused aggregations are dropped.
@@ -478,7 +499,9 @@ Pass order, mirroring Polars:
    right name does not silently change. Semi/anti joins read only keys from the
    right side. A name that cannot be attributed leaves both inputs untouched.
 4. **Limit pushdown** — a limit reaches the scan through `Select`/`WithColumn`
-   only. A limit that meets `Sort`/`GroupBy`/`Distinct` is not pushed below it,
+   only, and never through a column-level expression (a `rank` of the first *n*
+   rows is not the first *n* rows of a whole-column rank). A limit that meets
+   `Sort`/`GroupBy`/`Distinct` is not pushed below it,
    but it does not stay a separate node either: the window is pinned to that
    node (`Plan::Slice`), Polars' "limit 10 after the sort". Nested limits
    compose there (offsets add, counts clamp). Anything else that reorders or
