@@ -183,9 +183,10 @@ module Prism
     # - `fill_null` is as nullable as its replacement, `coalesce` is non-null as
     #   soon as one operand is, and `if_else` is as nullable as its branches.
     #
-    # Aggregations keep the default: a group's `sum` or `first` of a nullable
-    # column is null, and the one conservative answer is cheaper than twelve
-    # precise ones (§17).
+    # Aggregations answer through `Agg#nullable?`: counting never nulls, the
+    # value aggregates follow their operand (a group always has a row), and the
+    # sample statistics are always nullable because one value is not a sample of
+    # two. Nodes that cannot prove anything keep this default of "can be null".
     def nullable?(schema : Arrow::Schema) : Bool
       true
     end

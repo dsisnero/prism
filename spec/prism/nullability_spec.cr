@@ -83,9 +83,29 @@ describe "Expr#nullable?" do
     col("holes").is_in([1_i64, 2_i64], nulls_equal: true).nullable?(schema).should be_false
   end
 
-  it "assumes null for anything it cannot prove, aggregates included" do
-    col("nn").sum.nullable?(schema).should be_true
-    col("nn").count.nullable?(schema).should be_true
+  it "knows which aggregates can produce a null" do
+    # A group has at least one row, so counting never nulls, and a non-null
+    # operand keeps sum/min/max/first/last/mean/median non-null.
+    col("nn").count.nullable?(schema).should be_false
+    col("nn").count_all.nullable?(schema).should be_false
+    col("nn").n_unique.nullable?(schema).should be_false
+    col("nn").sum.nullable?(schema).should be_false
+    col("nn").min.nullable?(schema).should be_false
+    col("nn").max.nullable?(schema).should be_false
+    col("nn").mean.nullable?(schema).should be_false
+    col("nn").median.nullable?(schema).should be_false
+    col("nn").first.nullable?(schema).should be_false
+    col("nn").last.nullable?(schema).should be_false
+
+    # std/variance of a one-row group is nil even for a non-null column.
+    col("nn").std.nullable?(schema).should be_true
+    col("nn").variance.nullable?(schema).should be_true
+
+    # A nullable operand can be all-null within a group.
+    col("holes").sum.nullable?(schema).should be_true
+    col("holes").mean.nullable?(schema).should be_true
+    col("holes").first.nullable?(schema).should be_true
+    col("holes").count.nullable?(schema).should be_false
   end
 
   it "names a column that does not exist" do
@@ -133,13 +153,45 @@ describe "one nullability rule for eager verbs and the plan" do
     casted["nn"].null_count.should eq(0)
   end
 
-  it "keeps group_by conservative, as documented" do
-    # Grouping does not add nulls, but the aggregate layer builds every output
-    # field as nullable in one place, and a nullable field may hold no nulls. The
-    # plan runs the eager verb on a zero-row frame, so the two cannot disagree.
-    grouped = frame.group_by("nn").aggregate(total: col("holes").sum)
-    grouped.schema.fields.map(&.nullable?).should eq([true, true])
+  it "tightens group_by keys and aggregate fields" do
+    # A group has at least one row, so a non-null key stays non-null and an
+    # aggregate that cannot answer with nil stays non-null; the plan runs the
+    # eager verb on a zero-row frame, so the two cannot disagree.
+    grouped = frame.group_by("nn").aggregate(
+      total: col("nn").sum,
+      n: col("nn").count,
+      spread: col("nn").std,
+      holes: col("holes").sum,
+    )
+
+    grouped.schema.fields.map(&.name).should eq(["nn", "total", "n", "spread", "holes"])
+    grouped.schema.fields.map(&.nullable?).should eq([false, false, false, true, true])
     grouped.lazy.collect.schema.should eq(grouped.schema)
+  end
+
+  it "keeps a nullable key nullable unless null keys are dropped" do
+    frame.group_by("holes").aggregate(c: col("nn").count)
+      .schema.field_with_name("holes").nullable?.should be_true
+    frame.group_by("holes", null_keys: :drop).aggregate(c: col("nn").count)
+      .schema.field_with_name("holes").nullable?.should be_false
+    frame.group_by("nn").aggregate(c: col("nn").count)
+      .schema.field_with_name("nn").nullable?.should be_false
+  end
+
+  it "makes a grouped frame concatenable with the non-null frame it agrees with" do
+    grouped = frame.group_by("nn").aggregate(total: col("nn").sum)
+    schema = Arrow::Schema.new([
+      Arrow::Field.new("nn", Arrow::DataType.int64, false),
+      Arrow::Field.new("total", Arrow::DataType.int64, false),
+    ])
+    same = Prism::DataFrame.new(schema, [
+      Arrow::RecordBatch.try_new(schema, [
+        Arrow::Int64Array.from_values([9_i64]).as(Arrow::ArrayBase),
+        Arrow::Int64Array.from_values([90_i64]).as(Arrow::ArrayBase),
+      ]),
+    ])
+
+    Prism.concat([grouped, same]).row_count.should eq(grouped.row_count + 1)
   end
 end
 

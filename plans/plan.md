@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(749 examples, ~30 s warm). The table below is the only place that tracks status;
+(754 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -56,8 +56,10 @@ were moving work across them), the Phase 41 `rank` on decimal columns, which the
 (arithmetic, `sort`, `slice`/`head`/`tail`) plus the one arithmetic dtype table
 `Series` and expressions now share, and the Phase 43 `Series` statistical
 aggregates (`std`/`variance`/`median`), which are the expression aggregates
-themselves, and the Phase 44 typed-frame verb parity plus the reserved-field
-guard. Phases 0–44 are closed apart from the cosmetic local folder rename.
+themselves, the Phase 44 typed-frame verb parity plus the reserved-field guard,
+and the Phase 45 tightened `group_by` nullability (keys and aggregates, through
+one `Expr#nullable?`). Phases 0–45 are closed apart from the cosmetic local
+folder rename.
 
 **Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
 `ca106f2`: 5 commits — the decimal-rank fix in `c1c5db8` and the two CSV reader
@@ -80,11 +82,10 @@ this line is the record of what the suite below was run against.
    all four decimal widths, so `col("x").rank` takes decimals — Phase 41). Every
    report is now a `.done` file keeping its reproducer (`arrow-cr.done.1–5`,
    `parquet-cr.done.2`). What is left:
-   - **`group_by` nullability** (§17): its key and aggregate fields stay nullable;
-     tightening them only pays when a caller needs the flag (a Parquet schema or a
-     `concat` with a non-null source).
    - **`CastOptions::Overflowing`** (§17): the third cast mode (wrapping) is the
-     only one Polars has that Prism does not.
+     only one Polars has that Prism does not. `arrow-cr`'s `CastOptions` has only
+     `safe`, so this needs a wrapping cast kernel upstream (or a Prism-side
+     per-value loop, which §14 rules out) — a report before a phase.
 2. **Upstream, in this order** (each is a report or a bumped dependency, not a
    Prism phase). `ca106f2` closed the string-case/trim and statistics parts of this
    list and `fab3c36` closed the last two filed reports; what remains is:
@@ -115,10 +116,15 @@ this line is the record of what the suite below was run against.
    42's probe of the `Series` surface found a temporal arithmetic dtype that
    lied (`timestamp - timestamp` declared a timestamp) plus a duration unit that
    materialized 1000x small (`shard_issues/arrow-cr.6.md`), Phase 43 closed the
-   last aggregate gap between `Series` and `Expr`, and Phase 44 closed the
-   typed-frame gaps. Thinnest oracle now: the row-reshaping verbs (`distinct`,
-   `group_by`, `join`, `sort_by`) on a frame that arrives as **several batches** —
-   the same shape of probe Phase 40 ran over expressions.
+   last aggregate gap between `Series` and `Expr`, Phase 44 closed the
+   typed-frame gaps, and Phase 45 tightened `group_by` nullability. The
+   row-reshaping probe ran too and found the invariant holds: `distinct`,
+   `group_by`, `join` and the sorts all consolidate through `#to_arrow`, so a
+   three-batch frame answers row for row like the one-batch frame (pinned by
+   `spec/prism/multi_batch_spec.cr`). Thinnest oracle now: a **Parquet scan with
+   several row groups** — the one source that really streams — with projection,
+   predicate, a limit and a slice pinned to a sort, each compared with the eager
+   answer.
 4. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
    26–44, one of which (`is_in`) came from a downstream report. The tag goes on
    when a consumer needs it, not on a schedule.
@@ -130,10 +136,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **749 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**751**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**753**, ~1 min); with both
-set the suite is **755**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **754 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**756**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**758**, ~1 min); with both
+set the suite is **760**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -146,8 +152,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–44 follow
-them, the last being the typed-frame verb parity (Phase 44).
+round-trip oracle and `2220ccf` the status-block record; phases 33–45 follow
+them, the last being the tightened `group_by` nullability (Phase 45).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -207,6 +213,7 @@ so a new feature starts from a clean tree.
 | 42 | `Series` verbs: arithmetic, `sort`, `slice`/`head`/`tail`, and one arithmetic dtype table | **done** |
 | 43 | `Series#std`/`#variance`/`#median`, the aggregates `Expr` already had | **done** |
 | 44 | Typed frames expose the frame's row/schema verbs; reserved field names are rejected up front | **done** |
+| 45 | `group_by` keys and aggregates declare the nullability `Expr#nullable?` can prove | **done** |
 
 ---
 
@@ -3172,6 +3179,54 @@ with a message containing `reserved` and the field. Suite: 749 examples
   methods — not every verb name. Listing `head` or `filter` would have banned
   perfectly usable column names.
 
+### Phase 45 — `group_by` declares the nullability it can prove (done)
+
+The queued §17 item: a grouped frame built every key and aggregate field as
+nullable, so a key that cannot be null and a `count` that can never be null both
+claimed they could. A nullable field may hold no nulls (safe), but the claim is
+observable — a Parquet schema, and `Prism.concat`, which compares the flag and
+refused a grouped frame next to a non-null one.
+
+- **The key rule** is the source's: `key.nullable?(source_schema)`, except under
+  `null_keys: :drop`, which removes the rows a null key would group, so the key
+  is non-null regardless.
+- **The aggregate rule** is `Agg#nullable?`: `count`, `count_all` and `n_unique`
+  never null; `sum`, `mean`, `min`, `max`, `median`, `first` and `last` follow
+  their operand (a group always has at least one row, so a non-null operand has
+  a value, a mean and a median); `std`/`variance` stay nullable, because one
+  value in a group is not a sample of two.
+- `GroupBy#result_schema` takes the source schema and asks both rules. The lazy
+  `Plan::GroupBy` builds its schema by running the eager verb on a zero-row
+  frame, so the plan inherits the same answer without a second rule — and
+  `RecordBatch` remains the auditor: if an aggregate ever produced a null under
+  a non-null field, construction would raise.
+
+**The multi-batch probe.** The oracle this phase was meant to start from ran too:
+three batches against one, for `distinct` (plain and by key), `drop_nulls`,
+`sort_by` (one key, two keys, nulls first), `top_n`, `group_by` (default,
+`:drop`, `maintain_order: false`) and `join` (`:inner`, `:semi`, `:anti`, with
+nulls). Every row matched; the only difference is chunking, and that is the
+contract: the element-wise verbs keep the frame's chunks, the row-reshaping ones
+consolidate. `spec/prism/multi_batch_spec.cr` pins both halves, plus the
+zero-batch shapes, so a future change to `#to_arrow` or a per-chunk shortcut in
+one of those verbs fails a spec instead of a downstream query.
+
+**Acceptance:** `spec/prism/nullability_spec.cr` replaces the "aggregates included"
+conservative spec with the per-aggregate table, checks the grouped schema field
+by field (and that the lazy `collect` matches it), checks a nullable key with and
+without `null_keys: :drop`, and `concat`s the grouped frame with a hand-built
+non-null frame of the same schema — the consumer case that motivated the item.
+Suite: 754 examples.
+
+**Notes carried forward:**
+
+- **A conservative flag is a promise to downstream code.** "Nullable but holds no
+  nulls" is sound for a reader and hostile to a writer: Parquet records it, and
+  `concat` enforces it. Prove what the expression rule already proves.
+- **A group is never empty.** That one fact is why the value aggregates follow
+  their operand instead of defaulting to nullable; the sample statistics are the
+  only aggregates whose answer can be missing for a non-null group.
+
 ## 13. Testing strategy
 
 - Spec layout mirrors `src/prism/`. See
@@ -3862,7 +3917,7 @@ forgotten; if an item becomes urgent, it moves up rather than disappearing.
 | Polars' `extra_columns='ignore'` / `missing_columns='insert'` for `read_csv(schema:)` | both silently accept a schema that does not match the file (ignore a column, or invent one full of nulls). Prism raises instead; a caller who wants either behaviour has not appeared | when a caller hits it |
 | Integer division by zero raises instead of yielding null | Polars' `floordiv`/`mod` return null; `arrow-cr`'s checked kernels raise `Arrow::ArrowError: Divide by zero error`, and `Binary#nullable?` relies on that to claim a non-null operand pair gives a non-null result. Aligning would mean an upstream kernel change (or a Prism-level null-on-zero), not a local patch | if a caller wants Polars' null, or if `arrow-cr` changes it |
 | A millisecond duration materializes 1000x too small | `arrow-cr`'s `as_duration_with_data_type` scales `.millisecond?` like `.microsecond?` (`shard_issues/arrow-cr.6.md`). Prism scales the value itself in `Values.duration_value` rather than patching `lib/`; the four units are pinned by `spec/prism/values_spec.cr` | when `arrow-cr` fixes it (delegate back to `value_as_duration`) |
-| `group_by` key and aggregate fields stay nullable even when the operand cannot be null | a nullable field may hold no nulls, so the conservative claim is safe, and the plan runs the eager verb on a zero-row frame so the two cannot disagree; tightening it means teaching the aggregate layer the same rule | when a caller needs the non-null flag downstream (a Parquet schema, a `concat` with a non-null source) |
+| `group_by` key and aggregate fields stay nullable even when the operand cannot be null | closed in Phase 45: `Agg#nullable?` and `GroupBy#result_schema` use the same expression rule, and `null_keys: :drop` makes a key non-null | 45 (done) |
 | Polars' `limit:` on forward/backward fill (`forward_fill(limit=n)`) | the `arrow-cr` kernels have no limit parameter — neither do the pinned C++ `FillNullForward`/`Backward` — so a bounded fill would be a Prism-side pass over the filled column, i.e. a second copy to save nothing on the whole-column case | when a caller wants a bounded fill |
 
 RedAmber's headline ergonomic is **bare column names inside blocks**

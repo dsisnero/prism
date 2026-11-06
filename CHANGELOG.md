@@ -82,6 +82,16 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Changed
 
+- `group_by` declares the nullability it can prove instead of marking every key
+  and aggregate nullable. A key follows the source field (`null_keys: :drop`
+  makes it non-null, since the null-key rows are gone), and an aggregate goes
+  through `Agg#nullable?`: `count`/`count_all`/`n_unique` never null;
+  `sum`/`mean`/`min`/`max`/`median`/`first`/`last` follow their operand (a group
+  has at least one row); `std`/`variance` stay nullable because a one-value group
+  has no sample deviation. **Behaviour change**: a grouped frame's schema is
+  stricter, so `Prism.concat` can place it next to a non-null frame of the same
+  shape and a Parquet writer records the flag it can honour. The lazy
+  `group_by` builds its schema through the eager verb, so both agree.
 - Arithmetic dtype inference is one table for both surfaces
   (`Prism::Coerce.arithmetic_plan`), returning what each operand must be cast to
   and what the kernel produces. `Prism::Binary` declares that result, so

@@ -218,7 +218,10 @@ here. The closest thing in the codebase is
 which reasons the same way about which expressions can materialize nulls. Prism's
 version keeps that reasoning at the column level: `cast` keeps its operand's flag,
 `fill_null` drops it (the nulls are gone), a comparison or arithmetic column is
-null only where an operand is, and an aggregate stays nullable. The point is that
+null only where an operand is, `count`/`count_all`/`n_unique` never null, the
+value aggregates (`sum`, `mean`, `min`, `max`, `median`, `first`, `last`) follow
+their operand — a group always has at least one row — and `std`/`variance` stay
+nullable because a one-value group has no sample deviation. The point is that
 the eager verb and the plan answer it through one function (`Expr#nullable?`), so
 `df.cast(...)` and `df.lazy.cast(...).collect` compose — the same `concat`
 accepts both.

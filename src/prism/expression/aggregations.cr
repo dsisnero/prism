@@ -73,6 +73,25 @@ module Prism
       input
     end
 
+    # Whether a group's value can be null.
+    #
+    # A group always has at least one row, so counting never nulls and a non-null
+    # operand keeps `sum`/`min`/`max`/`first`/`last`/`mean`/`median` non-null (a
+    # one-value group has a value, a mean and a median). The sample statistics are
+    # the exception: one value is not a sample of two, so `std`/`variance` answer
+    # nil. A nullable operand can be all-null within a group, which nulls every
+    # value aggregate.
+    def nullable?(schema : Arrow::Schema) : Bool
+      case @fn
+      in .count?, .count_all?, .n_unique?
+        false
+      in .std?, .variance?
+        true
+      in .sum?, .mean?, .min?, .max?, .median?, .first?, .last?
+        @operand.nullable?(schema)
+      end
+    end
+
     def eval(ctx : EvalContext) : Datum
       array = Datums.array(ctx.evaluate(@operand), ctx)
       series = Series.new("aggregate", [array] of Arrow::ArrayBase, array.data_type)

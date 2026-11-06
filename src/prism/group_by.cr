@@ -288,7 +288,7 @@ module Prism
 
       key_context = EvalContext.new(batch, types, Cse.duplicate_keys(@keys))
       key_arrays = @keys.map { |key| Datums.array(key_context.evaluate(key), key_context) }
-      schema = result_schema(key_arrays, columns, types)
+      schema = result_schema(key_arrays, columns, types, frame.schema)
 
       if batch.num_rows == 0
         return empty_result(schema, key_arrays, columns, batch, types)
@@ -438,12 +438,17 @@ module Prism
       key_arrays : Array(Arrow::ArrayBase),
       columns : Hash(String, Expr),
       types : TypeCache,
+      source_schema : Arrow::Schema,
     ) : Arrow::Schema
       key_fields = @keys.map_with_index do |key, index|
-        Arrow::Field.new(key_name(key), key_arrays[index].data_type, true)
+        # `null_keys: :drop` removes the rows a null key would group, so the key
+        # cannot be null in the result whatever the source says.
+        nullable = @null_keys != :drop && key.nullable?(source_schema)
+        key_name = key_name(key)
+        Arrow::Field.new(key_name, key_arrays[index].data_type, nullable)
       end
       aggregate_fields = columns.map do |name, expr|
-        Arrow::Field.new(name, types.dtype(expr), true)
+        Arrow::Field.new(name, types.dtype(expr), expr.nullable?(source_schema))
       end
 
       key_names = key_fields.map(&.name)
