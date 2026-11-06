@@ -319,6 +319,10 @@ module Prism
 
     # Rank of each row in sorted order, ties sharing the highest rank. Every row
     # gets a rank, so the column is never null.
+    #
+    # Ranks numeric columns (decimals included: a column has one scale, so the
+    # storage order is the value order), booleans, strings and binary. Any other
+    # dtype raises `Prism::DtypeError` naming the column.
     def rank(*, descending : Bool = false) : Expr
       Rank.new(self, descending)
     end

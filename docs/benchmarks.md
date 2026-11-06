@@ -60,14 +60,15 @@ that background load cannot fake.
 | read_csv (inferred) | 797.9 | 813.0 | 1000000 | `infer_rows=100`, two passes |
 
 These rows were added with the Phase 32 round-trip work and come from a run at
-load ~4.5 rather than the quiet run above, so read them against each other (and
-against the stdlib comparison in
-[`shard_issues/arrow-cr.4.md`](../shard_issues/arrow-cr.4.md)) rather than
-against the table above. Writing is a wash with a stdlib builder fed
-pre-formatted cells; reading is the slow side — 1.4x Crystal's `CSV` lexer plus
-the *same* `StringArray` builders for the all-Utf8 case, which is the reader's
-per-cell path, not typed parsing. Inference costs two passes over the file (one
-to infer, one to read), which is why it is ~1.8x the schema-supplied read.
+load ~4.5 rather than the quiet run above, so read them against each other
+rather than against the table above. The numbers are from `arrow-cr` `ca106f2`;
+the reader has since been fixed upstream (`fab3c36`) and is now *faster* than the
+stdlib path this row was originally compared against — see
+[`shard_issues/arrow-cr.done.4.md`](../shard_issues/arrow-cr.done.4.md) and
+re-measure with `crystal run --release bench/csv_compare.cr`. Writing is a wash
+with a stdlib builder fed pre-formatted cells. Inference costs two passes over
+the file (one to infer, one to read), which is why it is ~1.8x the
+schema-supplied read.
 
 ## Fill surface
 

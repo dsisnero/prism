@@ -250,11 +250,12 @@ null mask as false and Polars' `when/then/otherwise` does the same, so
 
 ## Deliberately out of scope
 
-Window functions (`over`, cumulative ops, `rank`), `pivot`/`melt`/`unpivot`, SQL
-and string-expression parsing, index/row labels, multi-threaded execution,
+Window functions (`over`, cumulative ops), `pivot`/`melt`/`unpivot`, SQL and
+string-expression parsing, index/row labels, multi-threaded execution,
 async/object-store IO, and the SQL-flavoured `select` above. The
-[README](../README.md#status) lists these; `rank` and shifts are absent because
-they are window functions, not because they were forgotten.
+[README](../README.md#status) lists these. Whole-column `rank`, `shift` and
+`diff` are implemented (Phases 37/40) — they are not `over` windows; a windowed
+form that restarts per group is what is still out of scope.
 
 ## Reading the numbers
 

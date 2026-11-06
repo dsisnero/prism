@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(700 examples, ~30 s warm). The table below is the only place that tracks status;
+(702 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -49,20 +49,19 @@ Phase 35 `cast(strict: false)` opt-out and the Phase 36 value coverage for the v
 run-end and wide-decimal dtypes, and the Phase 37 expression layer over the
 kernels `arrow-cr` already ships, and the Phase 38 case/trim expressions plus the
 `std`/`var` delegation, the Phase 39 `fill_null(strategy:)` over Arrow's
-forward/backward kernels, and the Phase 40 column-level expressions
+forward/backward kernels, the Phase 40 column-level expressions
 (`shift`/`diff`/`rank` on a chunked frame, plus the two optimizer rewrites that
-were moving work across them). Phases 0–40 are closed apart from the cosmetic
-local folder rename.
+were moving work across them), and the Phase 41 `rank` on decimal columns, which
+the `fab3c36` kernel bump made possible. Phases 0–41 are closed apart from the
+cosmetic local folder rename.
 
-**Dependencies verified against:** `arrow-cr` `ca106f2` (bumped 2026-11-05 from
-`064ece4`: 55 commits, and the big one — the **C++ extension track** landed chunks
-1–4: dictionary/run-end encode+decode, the cumulative family, ASCII and UTF-8
-string kernels (case, trim, character predicates), and scalar+decimal statistics
-(`Arrow.mean`/`variance`/`stddev`), plus `fill_null_forward/backward`, `if_else`,
-the list kernels and a `ChunkedArray` container). The semantics Prism relies on
-are unchanged: integer division still raises on a zero divisor, a safe cast still
-nulls an unfit value (so `Coerce.cast_exact` still raises), and `can_rank?` still
-claims decimals — `shard_issues/arrow-cr.5.md` stays open. Earlier `arrow-cr` work
+**Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
+`ca106f2`: 5 commits — the decimal-rank fix in `c1c5db8` and the two CSV reader
+perf commits `59381cd`/`fab3c36`, all three closing reports in `shard_issues/`,
+plus two parity-batch records). The semantics Prism relies on are unchanged:
+integer division still raises on a zero divisor, a safe cast still nulls an unfit
+value (so `Coerce.cast_exact` still raises), and `Arrow.can_rank?` and
+`Arrow.rank` now agree for every decimal width. Earlier `arrow-cr` work
 still pinned: bounded sort `5b4b958`, the `can_sort_to_indices?` guard (Phase 23)
 and the `is_in` hash probe (`arrow-cr.3`). `parquet-cr` `25a889e` (both
 `branch: main`, resolved from GitHub). `shard.lock` and `lib/` are gitignored, so
@@ -70,18 +69,13 @@ this line is the record of what the suite below was run against.
 
 **Next up, in order** (each is one atomic commit):
 
-1. **Queued** — nothing kernel-backed is left from the `ca106f2` bump; the
-   forward/backward fill kernels closed that list in Phase 39. What is left:
-   - **`shard_issues/arrow-cr.4.md`** (filed, open, external): the CSV reader costs
-     1.4x Crystal's stdlib lexer plus the same builders for the all-Utf8 case, and
-     `batch_size` is not the explanation. The report names the per-cell
-     `IO::Memory` + two `dup`s + the throwaway `String` in `validate_utf8` as the
-     cost, with 1.25x of stdlib as the acceptance bar. Prism does not work around
-     it; the next step is upstream. It is one of two open reports (the other is
-     `shard_issues/arrow-cr.5.md`, `can_rank?` claiming decimals) —
-     `arrow-cr.done.1–3` and `parquet-cr.done.2` are fixed, renamed with the
-     `.done` marker, and keep their reproducers so a `shards update` can re-prove
-     each fix.
+1. **Queued** — nothing kernel-backed is left from the `ca106f2` bump, and
+   `fab3c36` closed the last two reports: `arrow-cr.done.4` (the CSV reader now
+   beats the stdlib path it used to lose to, 0.62–0.66x, re-provable with
+   `bench/csv_compare.cr`) and `arrow-cr.done.5` (`can_rank?` and `rank` agree on
+   all four decimal widths, so `col("x").rank` takes decimals — Phase 41). Every
+   report is now a `.done` file keeping its reproducer (`arrow-cr.done.1–5`,
+   `parquet-cr.done.2`). What is left:
    - **`group_by` nullability** (§17): its key and aggregate fields stay nullable;
      tightening them only pays when a caller needs the flag (a Parquet schema or a
      `concat` with a non-null source).
@@ -89,7 +83,7 @@ this line is the record of what the suite below was run against.
      only one Polars has that Prism does not.
 2. **Upstream, in this order** (each is a report or a bumped dependency, not a
    Prism phase). `ca106f2` closed the string-case/trim and statistics parts of this
-   list; what remains is:
+   list and `fab3c36` closed the last two filed reports; what remains is:
    - **PL-1 uniqueness/value_counts** (`is_unique`, `is_duplicated`, `n_unique`,
      `value_counts`, `mode` for a whole column). Prism hand-rolls all of it with
      row-encoded hash sets — measured 104 ms per 1e5 groups for `n_unique` against
@@ -112,12 +106,13 @@ this line is the record of what the suite below was run against.
    27 probed dtypes, 28–30 verbs, 31 schemas, 32 the reader/writer round-trip, 33
    the IO options, 36 the dtypes `arrow-cr` gained later, and Phase 40 the
    expression nodes under a *chunked* frame, which is where the bugs Phase 40
-   closed came from. Thinnest
+   closed came from. Phase 41 came from the dependency instead: once the kernel
+   ranked decimals, the Prism-side exclusion was the only thing left. Thinnest
    oracles now: `Series` verbs (no arithmetic, `sort`, `head`/`tail` — a feature
    gap rather than a failing case) and typed frames (`define_schema` round-trips
    and `S::Row` against `DataFrame#rows`).
 4. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
-   26–40, one of which (`is_in`) came from a downstream report. The tag goes on
+   26–41, one of which (`is_in`) came from a downstream report. The tag goes on
    when a consumer needs it, not on a schedule.
 
 **Closed, do not re-open:** hash-based grouping. Measured twice. Before Phase 15
@@ -127,10 +122,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **700 examples**.
-`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**701**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**704**, ~1 min); with both
-set the suite is **705**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **702 examples**.
+`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**703**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**706**, ~1 min); with both
+set the suite is **707**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -143,8 +138,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–40 follow
-them, the last being the column-level expression fix.
+round-trip oracle and `2220ccf` the status-block record; phases 33–41 follow
+them, the last being `rank` on decimal columns (Phase 41).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -200,6 +195,7 @@ so a new feature starts from a clean tree.
 | 38 | Use the kernels `ca106f2` landed: string case/trim, and `std`/`var` delegation | **done** |
 | 39 | `fill_null(strategy:)`: forward/backward fill over Arrow's kernels | **done** |
 | 40 | Column-level expressions (`shift`/`diff`/`rank`) on a chunked frame | **done** |
+| 41 | `rank` accepts decimal columns, now that the kernel ranks every width | **done** |
 
 ---
 
@@ -2422,8 +2418,17 @@ and timezones, durations, intervals, decimal precision and scale — which are
 exactly what makes the `schema:` round-trip exact, and because `CSV.parse`
 materialises every cell where `arrow-cr` streams `batch_size` chunks. `batch_size`
 was checked first as a cheaper explanation and ruled out (1k/4k/16k/64k/256k all
-within noise). The gap is upstream, so it belongs in a `shard_issues/arrow-cr.4.md`
-report rather than a second reader inside Prism (§17).
+within noise). The gap is upstream, so it belongs in a report rather than a
+second reader inside Prism (§17).
+
+**The report is closed, and the decision still is.** `arrow-cr` `fab3c36` took
+the whole ladder the report asked for: rows stay as byte slices, the plain run is
+scanned unchecked, the string builders take the slices directly and UTF-8 is
+validated without materialising a `String`. Re-measured from Prism on the same
+kind of file (`bench/csv_compare.cr`), the reader is now **0.62–0.66x** the
+stdlib lexer-plus-builders path it used to lose to, and a typed read is 1.17x the
+all-Utf8 one (bar: 2x). See
+[`shard_issues/arrow-cr.done.4.md`](../shard_issues/arrow-cr.done.4.md).
 
 **Notes carried forward:**
 
@@ -2689,10 +2694,12 @@ col("n").shift(1)                   -> undefined method 'shift' for Prism::Col
       `RowKeys` and the aggregations already follow, so a dictionary of strings
       answers the same as the strings
 - [x] every operand check is a `Prism::DtypeError` naming the column: a non-string
-      operand for the string ops, a non-temporal one for `date_part`, and a decimal
-      for `rank` — which also **found an upstream bug**, filed as
-      `shard_issues/arrow-cr.5.md`: `Arrow.can_rank?` answers true for decimals
-      while `Arrow.rank` has no branch for them
+      operand for the string ops, a non-temporal one for `date_part`, and any
+      dtype `Arrow.can_rank?` refuses for `rank` — which also **found an upstream
+      bug**, filed as `shard_issues/arrow-cr.done.5.md`: `Arrow.can_rank?`
+      answered true for decimals while `Arrow.rank` had no branch for
+      `Decimal128`/`Decimal256`. The kernel was fixed upstream; the Prism-side
+      exclusion it needed is gone (Phase 41)
 - [x] the §6.1 table now lists what exists and names what does not, instead of
       promising `str_to_uppercase`/`str_to_lowercase` and six math functions
 
@@ -2923,6 +2930,38 @@ filter still reaches the scan. Suite: 700 examples.
   by accident. When adding a node that reads more than its row, check every
   rewrite that moves work across it — filter, limit, predicate pushdown — not
   just the evaluator.
+
+### Phase 41 — `rank` accepts decimals (done)
+
+The `fab3c36` bump carried `arrow-cr` `c1c5db8`, which ranks the `Int128`/`I256`
+storage. `can_rank?` had always claimed decimals while `rank` raised for the two
+wide widths, so Phase 37 guarded the expression with `!dtype.decimal?` and filed
+the inconsistency as `shard_issues/arrow-cr.done.5.md`. With the kernel fixed,
+that guard was the only thing keeping `col("d").rank` from the Polars answer.
+
+Dropping it is right, not just convenient: Polars ranks decimals by logical
+value, and a rank orders **one** column, which has one scale — so ordering the
+storage integers *is* ordering the values. That is also exactly what upstream
+does (its `downcast_primitive_array!` branch is scale-blind by design), so no
+Prism-side rescaling is involved.
+
+**Acceptance:** `spec/prism/expr_kernels_spec.cr` ranks a `Decimal128(10, 2)`
+column with a null, ascending and descending (nulls last, every row ranked, the
+result never nullable), and checks that `Decimal32(9, 2)` and `Decimal256(40, 2)`
+produce the same ranks — the three storage widths through the three dispatch
+arms that previously disagreed with the guard. The rejection path keeps a dtype
+`can_rank?` really does refuse (a null column), so the `DtypeError` stays pinned.
+Suite: 702 examples.
+
+**Notes carried forward:**
+
+- **A workaround names its report.** The guard's comment pointed at the report
+  (`shard_issues/arrow-cr.5.md` then, `arrow-cr.done.5.md` now), so when the
+  upstream fix landed the exclusion was found from the source, not from memory.
+  Anything that narrows a kernel's contract should carry the same breadcrumb.
+- **A scale-blind order is a column-local property.** Ranking storage integers is
+  sound because one column has one dtype; it would not be sound to rank values
+  drawn from two decimal scales in one array, which nothing does.
 
 ## 13. Testing strategy
 
@@ -3610,7 +3649,7 @@ forgotten; if an item becomes urgent, it moves up rather than disappearing.
 | Dictionary-encoded float keys were compared by value but not canonicalized | the values are what gets encoded, so canonicalizing them in place keeps the dictionary dtype and makes keying agree with plain float columns | 14 (done) |
 | `concat` nullability union | nullability is checked per frame today (a zero-row frame is exempt); unioning the flags would be lossless since `concat_batches` takes the caller's schema, but no caller has needed the looser rule | when a caller hits it |
 | Floats nested inside list/struct/map key columns are still `totalOrder` | reaching a float child means rebuilding the parent layout; nested key columns are rare and the limit is documented in `Prism::RowKeys` | 17 (done) |
-| Crystal's stdlib `CSV` as the lexer for `read_csv` | measured (Phase 32): stdlib lex + builders is 1.4–2.2x faster than `arrow-cr`'s reader on 1e6×4, and writes no faster, but the typed half is arrow-cast's parsers (dates, times, timestamps, durations, intervals, decimals) and `CSV.parse` materialises every cell where `arrow-cr` streams batches. `batch_size` was ruled out as the cause. Filed as `shard_issues/arrow-cr.4.md` (open); a second reader inside Prism is declined | when the upstream reader is fixed, or a consumer's CSV scan is hot |
+| Crystal's stdlib `CSV` as the lexer for `read_csv` | measured (Phase 32): stdlib lex + builders was 1.4–2.2x faster than `arrow-cr`'s reader on 1e6×4, and writes no faster, but the typed half is arrow-cast's parsers (dates, times, timestamps, durations, intervals, decimals) and `CSV.parse` materialises every cell where `arrow-cr` streams batches. `batch_size` was ruled out as the cause. Filed as `shard_issues/arrow-cr.done.4.md` and fixed upstream in `fab3c36`; the reader is now 0.62–0.66x of the stdlib path, so a second reader inside Prism stays declined | closed |
 | Polars' `extra_columns='ignore'` / `missing_columns='insert'` for `read_csv(schema:)` | both silently accept a schema that does not match the file (ignore a column, or invent one full of nulls). Prism raises instead; a caller who wants either behaviour has not appeared | when a caller hits it |
 | Integer division by zero raises instead of yielding null | Polars' `floordiv`/`mod` return null; `arrow-cr`'s checked kernels raise `Arrow::ArrowError: Divide by zero error`, and `Binary#nullable?` relies on that to claim a non-null operand pair gives a non-null result. Aligning would mean an upstream kernel change (or a Prism-level null-on-zero), not a local patch | if a caller wants Polars' null, or if `arrow-cr` changes it |
 | `group_by` key and aggregate fields stay nullable even when the operand cannot be null | a nullable field may hold no nulls, so the conservative claim is safe, and the plan runs the eager verb on a zero-row frame so the two cannot disagree; tightening it means teaching the aggregate layer the same rule | when a caller needs the non-null flag downstream (a Parquet schema, a `concat` with a non-null source) |

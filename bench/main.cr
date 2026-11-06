@@ -230,7 +230,7 @@ module Bench
     FILES << {path, File.size(path) / 1_048_576.0}
   end
 
-  # The CSV surface, which `shard_issues/arrow-cr.4.md` reports on: the file is
+  # The CSV surface, which `shard_issues/arrow-cr.done.4.md` reports on: the file is
   # written once (outside the measurement) and then read with and without a
   # schema, because inference decodes the file twice — once to infer, once to
   # read — while a schema read skips that pass.

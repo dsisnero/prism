@@ -50,6 +50,13 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Changed
 
+- `col("x").rank` accepts decimal columns, every width, matching Polars: a rank
+  orders one column, which has one scale, so the kernel's physical order *is* the
+  value order (nulls last, every row ranked). The `Prism::DtypeError` that had
+  excluded decimals was a workaround for `arrow-cr`'s missing
+  `Decimal128`/`Decimal256` rank branch, now fixed upstream; a dtype
+  `Arrow.can_rank?` really refuses (a null column, for example) still raises
+  `Prism::DtypeError` naming the column.
 - `std`/`var` delegate to `Arrow.stddev`/`Arrow.variance`, a one-pass Welford
   kernel, instead of computing `sum((x - mean)^2)` with four kernel passes and two
   full-length temporaries per group: **22.3 ms → 6.2 ms** (3.6x) on 1e6 Float64
@@ -121,6 +128,17 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Dependencies
 
+- `arrow-cr` bumped to `fab3c36` (from `ca106f2`): 5 commits closing both filed
+  reports. The CSV reader builds string columns from field byte slices, scans the
+  plain run between special bytes unchecked, and validates UTF-8 without
+  materialising a `String` per cell, so it no longer loses to a stdlib lexer plus
+  the same builders — **0.62–0.66x** of that path, re-proved by
+  `bench/csv_compare.cr` (`shard_issues/arrow-cr.done.4.md`). `rank` now orders
+  the `Decimal128`/`Decimal256` storage too, so `can_rank?` and `rank` agree for
+  every decimal width (`shard_issues/arrow-cr.done.5.md`, used by the `rank`
+  change above). Nothing else Prism relies on moved: integer division still
+  raises on a zero divisor (which `Binary#nullable?` depends on) and a safe cast
+  still nulls an unfit value (so `Coerce.cast_exact` still raises).
 - `arrow-cr` bumped to `ca106f2` (from `064ece4`): 55 commits, and the C++ extension
   track landed chunks 1–4 — dictionary/run-end encode+decode, the cumulative family
   (`cumulative_sum/prod/min/max/mean`), ASCII and UTF-8 string kernels (case, trim,
@@ -129,8 +147,9 @@ All notable changes to this project are documented here. This project adheres to
   `list_parent_indices`, `list_value_length`) and a `ChunkedArray` container.
   Nothing Prism relies on moved: integer division still raises on a zero divisor
   (which `Binary#nullable?` depends on), a safe cast still nulls an unfit value
-  (so `Coerce.cast_exact` still raises), and `can_rank?` still claims decimals
-  (`shard_issues/arrow-cr.5.md` stays open). Two measured follow-ups are queued:
+  (so `Coerce.cast_exact` still raises), and `can_rank?` still claimed decimals
+  while `rank` raised for the two wide widths (`shard_issues/arrow-cr.done.5.md`
+  records the fix). Two measured follow-ups are queued:
   `std`/`variance` delegation is **3x** (`Arrow.stddev` 16.5 ms against Prism's
   four-pass 50.2 ms on 1e6 rows), while `mean` **stays** Prism's `sum/count`
   (6.8 ms against the kernel's 11.7 ms).

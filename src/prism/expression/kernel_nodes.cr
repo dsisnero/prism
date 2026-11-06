@@ -53,11 +53,11 @@ module Prism
 
     def require_rankable(operand : Expr, schema : Arrow::Schema) : Arrow::DataType
       dtype = decoded_dtype(operand.dtype(schema))
-      # `Arrow.can_rank?` says yes to a decimal (its storage is a primitive) while
-      # `Arrow.rank`'s dispatch has no branch for it and raises, so decimals are
-      # excluded here and the inconsistency is filed as
-      # `shard_issues/arrow-cr.5.md`.
-      return dtype if Arrow.can_rank?(dtype) && !dtype.decimal?
+      # Decimals are rankable: `Arrow.rank` orders their storage integer, and a
+      # column has one scale, so that order is the logical order (Polars ranks
+      # decimals by value the same way). `Arrow.can_rank?` and `Arrow.rank` agree
+      # since `shard_issues/arrow-cr.done.5.md`.
+      return dtype if Arrow.can_rank?(dtype)
 
       raise DtypeError.new(
         "#{subject(operand)} cannot be ranked (#{dtype}); " \

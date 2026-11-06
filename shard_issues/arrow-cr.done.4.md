@@ -1,11 +1,78 @@
 # `arrow-cr`: the CSV reader costs ~1.4x a stdlib lexer plus the same builders
 
-## Status: open (2026-11-05)
+## Status: fixed upstream (2026-11-06)
 
-Prism does not work around this: `read_csv` stays on `arrow-cr`'s reader, whose
-typing and inference are the contract ([Phase 32 of the
-plan](../plans/plan.md)). The report exists so the gap is measured rather than
-remembered, and so the fix lands upstream where every consumer gets it.
+The acceptance bar is met at the current pin, `arrow-cr` `fab3c36`: an all-Utf8
+read is now **faster** than the stdlib lexer plus the same four builders rather
+than 1.4x slower, and a typed read stays well inside `2x` of the all-Utf8 one.
+The fix landed in two commits on `main` after the report:
+
+- `59381cd` ("perf: stop copying every CSV field twice") — no `IO::Memory` per
+  field, no duplicate UTF-8 validation pass, one `String` per cell at `flush`.
+- `fab3c36` ("perf: build CSV strings from bytes, scan plain runs unchecked") —
+  rows stay as byte slices instead of `Array(Array(String))`, the plain run
+  between delimiters/quotes/terminators is scanned with an unchecked loop, the
+  `Utf8`/`Utf8View` builders receive field slices directly (no per-cell `String`
+  at all), and UTF-8 is validated by a non-allocating byte validator that keeps
+  the pinned `Csv error: Encountered invalid UTF-8 data for line N and field M`
+  message and row-major order.
+
+Consumers see it after `shards update arrow-cr`; the pin this was re-measured at
+is `fab3c36` (2026-11-06).
+
+### Re-measured from Prism (2026-11-06)
+
+`bench/csv_compare.cr`, a fresh 1e6-row x 4-column all-Utf8 file (21.0 MiB),
+`--release`, best of five, Crystal 1.22.2, machine at load ~7 (so compare the
+ratios, not the absolute milliseconds):
+
+```text
+arrow-cr reader, all-Utf8 schema                     373.6 ms
+arrow-cr reader, typed schema (2 Int32, 1 Float64)   438.7 ms
+stdlib CSV.parse + four StringArray builds           570.3 ms
+ratio (reader / stdlib)                               0.66x   (bar: 1.25x)
+ratio (typed / all-Utf8)                              1.17x   (bar: 2x)
+```
+
+The same comparison on Prism's own `make bench` file (`temp/bench/sales.csv`,
+31.9 MiB, 1e6 rows x 4 columns, best of five) in the same session:
+
+```text
+Prism.read_csv(schema: all Utf8)                     439.8-447.7 ms
+CSV.parse(File.read)                                  362.8 ms
+four StringArray.from_nullable over parsed rows       329.0 ms
+CSV.parse + four from_nullable (composed)             711.9-754.1 ms
+ratio (reader / stdlib composed)                      0.62x
+```
+
+Both numbers are inside the bar, with room: the reader is ~1.5x *faster* than the
+stdlib path it was measured against. The reason is the `fab3c36` change, not a
+lexer trick — `CSV.parse` materialises every cell as a `String`, while the reader
+now hands column builders byte slices, so the comparison is lexing *plus* a
+columnar build against lexing into 4M `String`s.
+
+The original report's stdlib absolute (277-310 ms) does not reproduce today: the
+composed path measures 712-754 ms here, and its two halves alone measure 363 ms
+and 329 ms. The bar is a ratio measured in the same process on the same bytes,
+which is what the table above reports.
+
+Correctness is unchanged and pinned where it was: Prism's CSV specs and
+`spec/prism/io/roundtrip_spec.cr` are green at the new pin, and `arrow-cr`'s own
+56-example CSV suite (including the new invalid-UTF-8 fixture) is green upstream.
+
+### Reproducer
+
+The comparison is checked in, so a later `shards update` can re-prove it:
+
+```bash
+crystal run --release bench/csv_compare.cr          # 1e6 rows
+crystal run --release bench/csv_compare.cr 200000   # smaller, faster
+```
+
+It writes its own probe file (`temp/bench/read_csv_probe.csv`, deterministic, no
+`Random`) and prints the three measurements and both ratios.
+
+### Original report (2026-11-05)
 
 ## Failure
 

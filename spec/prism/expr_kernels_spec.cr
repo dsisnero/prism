@@ -219,12 +219,43 @@ describe "positional kernels" do
     frame.with_column("r", col("v").rank(descending: true))["r"].to_a.should eq([3_u32, 1_u32, 2_u32])
   end
 
-  it "rejects a dtype the rank kernel cannot order" do
+  it "ranks decimal columns, one scale per column so the storage order is the value order" do
     frame = Prism.from_columns({
-      v: Arrow::PrimitiveArray(Int128).from_values([123_i128]).with_data_type(Arrow::DataType.decimal128(10, 2)).as(Arrow::ArrayBase),
+      v: Arrow::PrimitiveArray(Int128)
+        .from_nullable([123_i128, nil, -456_i128, 0_i128])
+        .with_data_type(Arrow::DataType.decimal128(10, 2)).as(Arrow::ArrayBase),
     })
 
-    expect_raises(Prism::DtypeError, /decimal/i) do
+    ranked = frame.with_column("r", col("v").rank)
+    ranked.dtypes["r"].should eq(Arrow::DataType.uint32)
+    # -4.56 -> 1, 0.00 -> 2, 1.23 -> 3, null -> 4
+    ranked["r"].to_a.should eq([3_u32, 4_u32, 1_u32, 2_u32])
+    ranked.schema.field_with_name("r").nullable?.should be_false
+
+    # Nulls stay last descending: 1.23 -> 1, 0.00 -> 2, -4.56 -> 3, null -> 4.
+    frame.with_column("r", col("v").rank(descending: true))["r"].to_a.should eq([1_u32, 4_u32, 3_u32, 2_u32])
+  end
+
+  it "ranks the narrow and wide decimal storages the same way" do
+    narrow = Prism.from_columns({
+      v: Arrow::PrimitiveArray(Int32)
+        .from_values([123_i32, -456_i32])
+        .with_data_type(Arrow::DataType.decimal32(9, 2)).as(Arrow::ArrayBase),
+    })
+    wide = Prism.from_columns({
+      v: Arrow::PrimitiveArray(Arrow::I256)
+        .from_values([Arrow::I256.from_i128(123_i128), Arrow::I256.from_i128(-456_i128)])
+        .with_data_type(Arrow::DataType.decimal256(40, 2)).as(Arrow::ArrayBase),
+    })
+
+    narrow.with_column("r", col("v").rank)["r"].to_a.should eq([2_u32, 1_u32])
+    wide.with_column("r", col("v").rank)["r"].to_a.should eq([2_u32, 1_u32])
+  end
+
+  it "rejects a dtype the rank kernel cannot order" do
+    frame = Prism.from_columns({v: Arrow::NullArray.new(2).as(Arrow::ArrayBase)})
+
+    expect_raises(Prism::DtypeError, /cannot be ranked/) do
       frame.with_column("r", col("v").rank)
     end
   end
