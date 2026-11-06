@@ -47,9 +47,33 @@ All notable changes to this project are documented here. This project adheres to
   24-row call-shape table (zero-argument forms, key lists, names/exprs,
   expr/block, both `cast` and `fill_null` forms, …), comparing schema and frame
   for each, so a verb that gains a shape eagerly cannot silently lack it lazily.
+- `Prism::Series` arithmetic: `+`, `-`, `*`, `/`, `%` against another series or a
+  literal, plus unary `-`. It is the expression under a column — the same
+  `Prism::Coerce` rule, the same `Arrow` kernels, one call per chunk — so dtype
+  widening, literal adoption, decimal scales and null propagation match
+  `col("x") + ...` exactly (a spec runs seven dtype pairs through both and
+  compares dtype and values). A pair with no arithmetic meaning raises
+  `Prism::DtypeError` naming the column before any chunk is read.
+- `Series#sort(order:, nulls:)`, `#slice(offset, length)`, `#head(n)` and
+  `#tail(n)`. `sort` uses `Prism::SortEngine` — the strategy behind `sort_by` and
+  `group_by` — so a column orders exactly like a one-column frame for every dtype
+  the engine handles, and collapses to one chunk; the window verbs slice the
+  chunks, so a window inside one chunk stays a view.
+- `spec/prism/temporal_arithmetic_spec.cr` pins the temporal half of arithmetic:
+  `timestamp - timestamp` and `date - date` are durations, `timestamp ±
+  duration`/`± interval` and `date ± interval` keep the temporal dtype, intervals
+  add/subtract and scale by an integer (and by a float for `MonthDayNano`), and
+  every pair the kernels do not implement is refused.
 
 ### Changed
 
+- Arithmetic dtype inference is one table for both surfaces
+  (`Prism::Coerce.arithmetic_plan`), returning what each operand must be cast to
+  and what the kernel produces. `Prism::Binary` declares that result, so
+  `timestamp - timestamp` now declares `Duration` (it declared `Timestamp` and
+  failed in `RecordBatch`), `date - date` declares a duration, and
+  `timestamp + duration`/`± interval` and `date ± interval` work instead of being
+  refused by coercion.
 - `col("x").rank` accepts decimal columns, every width, matching Polars: a rank
   orders one column, which has one scale, so the kernel's physical order *is* the
   value order (nulls last, every row ranked). The `Prism::DtypeError` that had
@@ -87,6 +111,17 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- A millisecond duration no longer materializes 1000x too small. `arrow-cr`'s
+  `as_duration_with_data_type` scales a `.millisecond?` value like a
+  microsecond one, which nothing reachable produced until `date64 - date64`
+  became expressible; `Prism::Values` now applies the unit itself (reported as
+  `shard_issues/arrow-cr.6.md`, no `lib/` patch). `spec/prism/values_spec.cr`
+  pins the same second in all four units.
+- `Series#==` (and every element-wise operation) compares two series whose chunk
+  boundaries differ row for row; it used to pair the chunks by count only, so
+  `[2, 2]` against `[1, 3]` raised inside the kernel. `Series#n_unique` answers
+  0 for a series with no chunks instead of raising, and unary `-` refuses a
+  non-numeric column with a `Prism::DtypeError` naming it.
 - `read_csv(schema:)` matches the schema to the file **by name**, not by
   position. A schema in another order used to swap two same-typed columns
   silently (`b` holding `a`'s values) and a schema whose names the file did not

@@ -46,6 +46,10 @@ that is only Polars'.
 | Chained conditional | `.when(c1).then(x1).when(c2).then(x2).otherwise(y)` | `Prism.case_when([{c1, x1}, {c2, x2}], y)` |
 | Set membership | `pl.col("x").is_in(["a", "b"])` | `col("x").is_in(["a", "b"])` |
 | Series membership | `s.is_in(other)` | `series.is_in(values)` |
+| Series arithmetic | `s + 1`, `s1 * s2` | `series + 1`, `s1 * s2` (same coercion and kernels as `col(...)`) |
+| Series sort | `s.sort(descending=True, nulls_last=True)` | `series.sort(order: :desc, nulls: :last)` (Prism defaults nulls last; pass `nulls: :first` for Polars' default) |
+| Series window | `s.head(n)`, `s.tail(n)`, `s.slice(o, n)` | `series.head(n)`, `series.tail(n)`, `series.slice(o, n)` |
+| Series negate | `-s` | `-series` |
 | First non-null | `pl.coalesce(a, b)` | `a.coalesce(b)` |
 | String length (bytes) | `pl.col("x").str.len_bytes()` | `col("x").str_length` |
 | String contains (literal) | `pl.col("x").str.contains("a", literal=True)` | `col("x").str_contains("a")` |
@@ -155,9 +159,19 @@ changed.
 
 **Coercion follows the column.** Comparing or combining a column with a literal
 casts the literal into the column's dtype when that is lossless, otherwise both
-sides widen (`Int32` column with `1.5` runs in `Float64`). Arithmetic and
-`if_else`/`case_when` share the rule. A comparison against a literal that cannot
-fit — `col("i32") > 2^40` — folds to a constant rather than nulling every row.
+sides widen (`Int32` column with `1.5` runs in `Float64`). Arithmetic,
+`if_else`/`case_when` and `Series` arithmetic share the rule. A comparison
+against a literal that cannot fit — `col("i32") > 2^40` — folds to a constant
+rather than nulling every row.
+
+**Temporal arithmetic changes the kind.** `timestamp - timestamp` and
+`date - date` are durations, `timestamp ± duration`/`± interval` and
+`date ± interval` keep the temporal dtype, and an interval adds/subtracts with
+itself and scales by an integer — the pairs `arrow-cr`'s kernels implement, which
+is Polars' set minus its `Datetime - Date`/`Date + Duration` spellings (those
+raise `Prism::DtypeError` naming both dtypes rather than silently casting).
+Every other temporal pair is refused before data is read, where Polars would
+either implement it or raise at execution.
 
 **Boolean nulls are SQL/Polars Kleene logic.** `and`/`or` propagate only when the
 result is genuinely unknown, so `true & null` is `false`. Use `&`/`|` with

@@ -100,9 +100,23 @@ module Prism
     ) : Arrow::DataType
       left_dtype = cache ? cache.dtype(left) : left.dtype(schema)
       right_dtype = cache ? cache.dtype(right) : right.dtype(schema)
-      if left.literal? != right.literal?
-        column_dtype = left.literal? ? right_dtype : left_dtype
-        literal_dtype = left.literal? ? left_dtype : right_dtype
+      combine_dtype(left_dtype, right_dtype, left.literal?, right.literal?)
+    end
+
+    # The dtype two operands unify to, given whether each side is a literal.
+    #
+    # This is `#target` without the expressions, so `Prism::Series` asks the
+    # same question `col(...)` does: a literal adopts the column's dtype when
+    # that is lossless, otherwise both sides widen.
+    def combine_dtype(
+      left_dtype : Arrow::DataType,
+      right_dtype : Arrow::DataType,
+      left_literal : Bool,
+      right_literal : Bool,
+    ) : Arrow::DataType
+      if left_literal != right_literal
+        column_dtype = left_literal ? right_dtype : left_dtype
+        literal_dtype = left_literal ? left_dtype : right_dtype
         return with_literal(column_dtype, literal_dtype)
       end
 
@@ -237,52 +251,210 @@ module Prism
       )
     end
 
-    # Operand dtypes for arithmetic when a decimal is involved, or `nil` when the
-    # ordinary rules apply.
+    # What one arithmetic operation needs: the dtype each side is cast to, and
+    # the dtype the kernel returns.
+    #
+    # The three are not always equal — `timestamp - timestamp` is a duration,
+    # `date - date` is a duration in seconds or milliseconds, and a decimal
+    # product has its own scale — which is why a single "coercion target" could
+    # not describe arithmetic on its own.
+    record ArithmeticPlan,
+      left : Arrow::DataType,
+      right : Arrow::DataType,
+      result : Arrow::DataType
+
+    # The arithmetic plan for two expressions, with dtype inference cached the
+    # way comparisons cache theirs.
+    def arithmetic_plan(
+      op : BinaryOp,
+      left : Expr,
+      right : Expr,
+      schema : Arrow::Schema,
+      cache : TypeCache? = nil,
+    ) : ArithmeticPlan
+      arithmetic_plan(
+        op,
+        cache ? cache.dtype(left) : left.dtype(schema),
+        cache ? cache.dtype(right) : right.dtype(schema),
+        left.literal?,
+        right.literal?,
+      )
+    end
+
+    # The arithmetic plan for two operand dtypes, or a `Prism::DtypeError` when
+    # the pair has no arithmetic meaning.
+    #
+    # This is the one rule both surfaces use: `Prism::Binary` (and so every
+    # `col(...) + ...`) and `Prism::Series`. A numeric pair widens; a decimal
+    # pair follows Arrow's Hive rules; a temporal pair follows the pairs the
+    # arithmetic kernels actually accept (a timestamp minus a timestamp is a
+    # duration, a date plus an interval is a date, an interval times an `Int64`
+    # is an interval, …); anything else is refused here instead of failing
+    # inside a kernel that names no column.
+    def arithmetic_plan(
+      op : BinaryOp,
+      left_dtype : Arrow::DataType,
+      right_dtype : Arrow::DataType,
+      left_literal : Bool = false,
+      right_literal : Bool = false,
+    ) : ArithmeticPlan
+      if left_dtype.decimal? || right_dtype.decimal?
+        return decimal_plan(op, left_dtype, right_dtype, left_literal, right_literal)
+      end
+
+      if plan = temporal_plan(op, left_dtype, right_dtype)
+        return plan
+      end
+
+      combined = combine_dtype(left_dtype, right_dtype, left_literal, right_literal)
+      unless combined.numeric?
+        raise DtypeError.new(
+          "cannot #{op.key_name} #{left_dtype} and #{right_dtype}; " \
+          "arithmetic needs numeric or temporal operands"
+        )
+      end
+
+      ArithmeticPlan.new(combined, combined, combined)
+    end
+
+    # The operand dtypes for arithmetic when a decimal is involved.
     #
     # Decimals do not unify to comparison precision here: Arrow's kernels
     # implement Hive's decimal rules and derive the *result* dtype from both
     # operands, so each side keeps its own precision and scale. What they do not
     # accept is two different decimal widths, so both are promoted to the wider
     # kind (a lossless cast: only the storage width changes).
-    def arithmetic_operands(
-      left : Expr,
-      right : Expr,
-      schema : Arrow::Schema,
-      cache : TypeCache? = nil,
-    ) : Tuple(Arrow::DataType, Arrow::DataType)?
-      left_dtype = cache ? cache.dtype(left) : left.dtype(schema)
-      right_dtype = cache ? cache.dtype(right) : right.dtype(schema)
-      return nil unless left_dtype.decimal? || right_dtype.decimal?
-
+    private def decimal_plan(
+      op : BinaryOp,
+      left_dtype : Arrow::DataType,
+      right_dtype : Arrow::DataType,
+      left_literal : Bool,
+      right_literal : Bool,
+    ) : ArithmeticPlan
       # A float anywhere makes the operation float; the scale is lost, which
       # §8.2 documents.
       if left_dtype.floating? || right_dtype.floating?
-        return {Arrow::DataType.float64, Arrow::DataType.float64}
+        float = Arrow::DataType.float64
+        return ArithmeticPlan.new(float, float, float)
       end
 
       # A null or a literal adopts the decimal side wholesale, so
       # `decimal(10, 2) + 1` stays at scale 2 rather than promoting to scale 0.
-      if adopted = adopted_decimal(left, right, left_dtype, right_dtype)
-        return {adopted, adopted}
+      if adopted = adopted_decimal(left_dtype, right_dtype, left_literal, right_literal)
+        return ArithmeticPlan.new(adopted, adopted, arithmetic_dtype(op, {adopted, adopted}))
       end
 
-      decimal_pair(left_dtype, right_dtype)
+      operands = decimal_pair(left_dtype, right_dtype) ||
+                 raise DtypeError.new(
+                   "cannot #{op.key_name} #{left_dtype} and #{right_dtype}; " \
+                   "cast one side explicitly"
+                 )
+      ArithmeticPlan.new(operands[0], operands[1], arithmetic_dtype(op, operands))
     end
 
     # The decimal dtype a null or literal side takes on, or `nil`.
     private def adopted_decimal(
-      left : Expr,
-      right : Expr,
       left_dtype : Arrow::DataType,
       right_dtype : Arrow::DataType,
+      left_literal : Bool,
+      right_literal : Bool,
     ) : Arrow::DataType?
       decimal = left_dtype.decimal? ? left_dtype : right_dtype
       return decimal if left_dtype.kind.null? || right_dtype.kind.null?
-      return nil if left.literal? == right.literal?
+      return nil if left_literal == right_literal
 
-      literal = left.literal? ? left_dtype : right_dtype
+      literal = left_literal ? left_dtype : right_dtype
       Arrow.can_cast_types(literal, decimal) ? decimal : nil
+    end
+
+    # The temporal pairs `arrow-cr`'s arithmetic kernels accept, with the dtype
+    # each produces. Order matters only in that the left-hand dtype decides the
+    # unit (and timezone) of the result.
+    #
+    # Every entry here is a case the kernel implements; a pair that is missing
+    # falls through to the numeric rules and is refused there, so this table can
+    # only grow, never silently invent an operation.
+    # ameba:disable Metrics/CyclomaticComplexity
+    private def temporal_plan(
+      op : BinaryOp,
+      left_dtype : Arrow::DataType,
+      right_dtype : Arrow::DataType,
+    ) : ArithmeticPlan?
+      left_kind = left_dtype.kind
+      right_kind = right_dtype.kind
+      unit = left_dtype.time_unit
+
+      if left_kind.timestamp?
+        case right_kind
+        when .timestamp?
+          if unit && op.sub? && right_dtype.time_unit == unit
+            return ArithmeticPlan.new(left_dtype, right_dtype, Arrow::DataType.duration(unit))
+          end
+        when .duration?
+          if (op.add? || op.sub?) && right_dtype.time_unit == unit
+            return ArithmeticPlan.new(left_dtype, right_dtype, left_dtype)
+          end
+        when .interval?
+          if op.add? || op.sub?
+            return ArithmeticPlan.new(left_dtype, right_dtype, left_dtype)
+          end
+        end
+      end
+
+      if left_kind.duration?
+        case right_kind
+        when .duration?
+          if op.add? || op.sub?
+            return ArithmeticPlan.new(left_dtype, right_dtype, left_dtype)
+          end
+        when .timestamp?
+          # `add` only, and the kernel reads it as the commutative case.
+          if op.add? && right_dtype.time_unit == unit
+            return ArithmeticPlan.new(left_dtype, right_dtype, right_dtype)
+          end
+        end
+      end
+
+      if left_kind.date32? && right_kind.date32?
+        if op.sub?
+          return ArithmeticPlan.new(left_dtype, right_dtype, Arrow::DataType.duration(Arrow::TimeUnit::Second))
+        end
+      end
+      if left_kind.date64? && right_kind.date64?
+        if op.sub?
+          return ArithmeticPlan.new(left_dtype, right_dtype, Arrow::DataType.duration(Arrow::TimeUnit::Millisecond))
+        end
+      end
+      if (left_kind.date32? || left_kind.date64?) && right_kind.interval?
+        if op.add? || op.sub?
+          return ArithmeticPlan.new(left_dtype, right_dtype, left_dtype)
+        end
+      end
+
+      if left_kind.interval?
+        case right_kind
+        when .interval?
+          if left_dtype == right_dtype && (op.add? || op.sub?)
+            return ArithmeticPlan.new(left_dtype, right_dtype, left_dtype)
+          end
+        when .int64?
+          return ArithmeticPlan.new(left_dtype, right_dtype, left_dtype) if op.mul?
+        when .float64?
+          # Only MonthDayNano has a float kernel.
+          if op.mul? && left_dtype.interval_unit == Arrow::IntervalUnit::MonthDayNano
+            return ArithmeticPlan.new(left_dtype, right_dtype, left_dtype)
+          end
+        end
+      end
+
+      # `Int64 * interval` (the kernel's commutative arm).
+      if (left_kind.int64? || left_kind.float64?) && right_kind.interval? && op.mul?
+        if left_kind.int64? || right_dtype.interval_unit == Arrow::IntervalUnit::MonthDayNano
+          return ArithmeticPlan.new(left_dtype, right_dtype, right_dtype)
+        end
+      end
+
+      nil
     end
 
     # Both sides as decimals, promoted to the wider storage kind.

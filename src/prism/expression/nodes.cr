@@ -138,10 +138,8 @@ module Prism
       elsif @op.comparison?
         Coerce.target(@left, @right, schema)
         Arrow::DataType.boolean
-      elsif operands = Coerce.arithmetic_operands(@left, @right, schema)
-        Coerce.arithmetic_dtype(@op, operands)
       else
-        Coerce.target(@left, @right, schema)
+        Coerce.arithmetic_plan(@op, @left, @right, schema).result
       end
     end
 
@@ -165,31 +163,32 @@ module Prism
         return folded
       end
 
-      # Decimal arithmetic keeps each side's precision and scale: the kernel
-      # derives the result dtype from both, so casting to one common dtype first
-      # would declare the wrong answer.
-      if operands = Coerce.arithmetic_operands(@left, @right, ctx.schema, ctx.types)
-        return eval_decimal(ctx, operands)
+      # A comparison accepts every dtype the comparison kernels do, so it unifies
+      # both sides to one target; arithmetic casts each side to its own operand
+      # dtype.
+      if @op.comparison?
+        target = ctx.comparison_target(@left, @right)
+        check_literals_fit(target)
+
+        left = Coerce.cast(ctx.evaluate(@left), target)
+        right = Coerce.cast(ctx.evaluate(@right), target)
+
+        return Kernels.apply_op(@op, left, right)
       end
 
-      target = ctx.coercion_target(@left, @right)
-      check_literals_fit(target)
-
-      left = Coerce.cast(ctx.evaluate(@left), target)
-      right = Coerce.cast(ctx.evaluate(@right), target)
-
-      Kernels.apply_op(@op, left, right)
+      # The same plan `#dtype` declares: each side is cast to its own operand
+      # dtype (a decimal keeps its precision and scale, a timestamp keeps its
+      # unit) and the kernel derives the result, so the declared dtype and the
+      # produced array cannot disagree.
+      eval_plan(ctx, ctx.arithmetic_plan(@op, @left, @right))
     end
 
-    private def eval_decimal(
-      ctx : EvalContext,
-      operands : Tuple(Arrow::DataType, Arrow::DataType),
-    ) : Arrow::ArrayBase
-      check_literal_fits(@left, operands[0])
-      check_literal_fits(@right, operands[1])
+    private def eval_plan(ctx : EvalContext, plan : Coerce::ArithmeticPlan) : Arrow::ArrayBase
+      check_literal_fits(@left, plan.left)
+      check_literal_fits(@right, plan.right)
 
-      left = Coerce.cast(ctx.evaluate(@left), operands[0])
-      right = Coerce.cast(ctx.evaluate(@right), operands[1])
+      left = Coerce.cast(ctx.evaluate(@left), plan.left)
+      right = Coerce.cast(ctx.evaluate(@right), plan.right)
 
       Kernels.apply_op(@op, left, right)
     end

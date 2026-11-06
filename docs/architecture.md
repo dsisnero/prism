@@ -87,6 +87,10 @@ Kernels belong to Arrow; this library's job is to not add copies.
 - `select` / projection — `RecordBatch#project` reuses the columns.
 - `Series#size`, `#count`, `#null_count` — summed from chunk headers.
 - `Series#sum`, `#mean`, `#min`, `#max` — per-chunk kernel, folded scalars.
+- `Series#+`/`-`/`*`/`/`/`%` and unary `-` — one kernel call per chunk, no
+  consolidation unless the operand's chunks do not line up (`#same_chunking?`).
+- `Series#slice` / `#head` / `#tail` — `ArrayBase#slice` per overlapping chunk,
+  so a window inside one chunk is a view, like the frame verb.
 - `Series#each_chunk`, `DataFrame#each_batch` — streaming access to what exists.
 
 `Series` holds `Array(Arrow::ArrayBase)` rather than a chunked-array type because

@@ -337,11 +337,32 @@ module Prism
     end
 
     private def self.collect_duration(array : Arrow::PrimitiveArray(T)) : Array(Value) forall T
-      out = [] of Value
-      array.len.times do |i|
-        out << (array.null?(i) ? nil : array.value_as_duration(i))
+      Array(Value).new(array.len) { |index| duration_value(array, index) }
+    end
+
+    # A duration value as a `Time::Span`, scaled by the column's unit.
+    #
+    # Not `PrimitiveArray#value_as_duration`: `arrow-cr`'s
+    # `as_duration_with_data_type` scales a **millisecond** value like a
+    # microsecond one, so a `Duration(ms)` column materializes 1000x too small
+    # (`shard_issues/arrow-cr.6.md`). Prism can now produce such a column — a
+    # `date64 - date64` difference — so the conversion lives here until the
+    # report is fixed upstream.
+    private def self.duration_value(array : Arrow::PrimitiveArray(T), index : Int) : Value forall T
+      return nil if array.null?(index)
+
+      value = array.value(index).to_i64
+      unit = array.data_type.time_unit
+      raise UnsupportedOperation.new(
+        "cannot materialize a duration without a time unit: #{array.data_type}"
+      ) unless unit
+
+      case unit
+      when .second?      then Time::Span.new(seconds: value)
+      when .millisecond? then Time::Span.new(nanoseconds: value * 1_000_000_i64)
+      when .microsecond? then Time::Span.new(nanoseconds: value * 1_000_i64)
+      else                    Time::Span.new(nanoseconds: value)
       end
-      out
     end
 
     # All three interval units decode to `Arrow::IntervalValue`: Arrow's own
@@ -384,7 +405,7 @@ module Prism
     end
 
     private def self.duration_at(array : Arrow::PrimitiveArray(T), index : Int) : Value forall T
-      array.null?(index) ? nil : array.value_as_duration(index)
+      array.null?(index) ? nil : duration_value(array, index)
     end
   end
 end

@@ -64,9 +64,15 @@ module Prism
       value
     end
 
-    # Coercion dtype for a binary operation, resolved once per execution.
-    def coercion_target(left : Expr, right : Expr) : Arrow::DataType
-      @types.coercion_target(left, right)
+    # The arithmetic plan for a binary operation, resolved once per execution.
+    def arithmetic_plan(op : BinaryOp, left : Expr, right : Expr) : Coerce::ArithmeticPlan
+      @types.arithmetic_plan(op, left, right)
+    end
+
+    # The dtype a comparison between `left` and `right` runs in, resolved once
+    # per execution.
+    def comparison_target(left : Expr, right : Expr) : Arrow::DataType
+      @types.target(left, right)
     end
   end
 

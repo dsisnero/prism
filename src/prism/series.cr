@@ -246,6 +246,137 @@ module Prism
       Series.new(@name, chunks, target)
     end
 
+    # --- arithmetic ------------------------------------------------------
+    #
+    # Every operator below is the expression one with a column underneath:
+    # `series + 1` and `col("x") + 1` ask `Prism::Coerce` the same question and
+    # call the same `Arrow` kernel, so the dtype, the null rule and the error
+    # for an impossible pair cannot drift between the two surfaces. A pair that
+    # has no arithmetic meaning (a string plus a string, a timestamp times a
+    # timestamp) raises `Prism::DtypeError` naming the column before any chunk is
+    # read. Nulls propagate; the checked kernels raise on overflow and on a zero
+    # divisor, which is the behaviour `col(...) / ...` already has.
+    #
+    # The result keeps this column's name. Series-to-series arithmetic requires
+    # equal lengths and combines rows even when the two chunkings differ.
+
+    def +(other : Series) : Series
+      arithmetic(BinaryOp::Add, other)
+    end
+
+    def +(other : LiteralInput) : Series
+      arithmetic(BinaryOp::Add, other)
+    end
+
+    def -(other : Series) : Series
+      arithmetic(BinaryOp::Sub, other)
+    end
+
+    def -(other : LiteralInput) : Series
+      arithmetic(BinaryOp::Sub, other)
+    end
+
+    def *(other : Series) : Series
+      arithmetic(BinaryOp::Mul, other)
+    end
+
+    def *(other : LiteralInput) : Series
+      arithmetic(BinaryOp::Mul, other)
+    end
+
+    def /(other : Series) : Series
+      arithmetic(BinaryOp::Div, other)
+    end
+
+    def /(other : LiteralInput) : Series
+      arithmetic(BinaryOp::Div, other)
+    end
+
+    def %(other : Series) : Series
+      arithmetic(BinaryOp::Rem, other)
+    end
+
+    def %(other : LiteralInput) : Series
+      arithmetic(BinaryOp::Rem, other)
+    end
+
+    # Element-wise negation, mirroring `-col("x")`: numeric and duration columns
+    # only, and a decimal or duration keeps its dtype.
+    def - : Series
+      unless @dtype.numeric? || @dtype.kind.duration?
+        raise DtypeError.new(
+          "#{@name.inspect}: cannot negate #{@dtype}; negation needs a numeric " \
+          "or duration column"
+        )
+      end
+
+      chunks = @chunks.map { |chunk| Arrow.neg(chunk).as(Arrow::ArrayBase) }
+      Series.new(@name, chunks, @dtype)
+    end
+
+    private def arithmetic(op : BinaryOp, other : Series) : Series
+      unless other.size == size
+        raise ArgumentError.new(
+          "#{@name.inspect}: cannot #{op.key_name} #{size} rows and #{other.size}"
+        )
+      end
+
+      plan = arithmetic_plan(op, other.dtype, other_literal: false)
+      # Two empty series can disagree on chunk shape (no chunks vs one empty
+      # chunk); there is nothing to combine either way.
+      return Series.new(@name, [] of Arrow::ArrayBase, plan.result) if size == 0
+
+      Series.new(@name, arithmetic_chunks(op, other, plan), plan.result)
+    end
+
+    private def arithmetic(op : BinaryOp, other : LiteralInput) : Series
+      literal = literal_array(other)
+      plan = arithmetic_plan(op, literal.data_type, other_literal: true)
+      scalar = Coerce.cast(Arrow::Scalar(Arrow::ArrayBase).new(literal), plan.right)
+
+      chunks = @chunks.map do |chunk|
+        Kernels.apply_op(op, operand(chunk, plan.left), scalar)
+      end
+
+      Series.new(@name, chunks, plan.result)
+    end
+
+    # Chunk pairs for an arithmetic kernel. Series with identical chunking are
+    # used as they are; anything else is consolidated first, so a series whose
+    # chunk boundaries differ still combines row for row.
+    private def arithmetic_chunks(
+      op : BinaryOp,
+      other : Series,
+      plan : Coerce::ArithmeticPlan,
+    ) : Array(Arrow::ArrayBase)
+      if same_chunking?(other)
+        @chunks.zip(other.chunks).map do |(left, right)|
+          Kernels.apply_op(op, operand(left, plan.left), operand(right, plan.right))
+        end
+      else
+        left = operand(to_arrow, plan.left)
+        right = operand(other.to_arrow, plan.right)
+        [Kernels.apply_op(op, left, right)]
+      end
+    end
+
+    private def operand(array : Arrow::ArrayBase, target : Arrow::DataType) : Arrow::ArrayBase
+      return array if array.data_type == target
+
+      Coerce.cast(array, target).as(Arrow::ArrayBase)
+    end
+
+    # The shared rule, with this column named if it refuses the pair.
+    private def arithmetic_plan(
+      op : BinaryOp,
+      other_dtype : Arrow::DataType,
+      other_literal : Bool,
+    ) : Coerce::ArithmeticPlan
+      Coerce.arithmetic_plan(op, @dtype, other_dtype, false, other_literal)
+    rescue error : DtypeError
+      raise DtypeError.new("#{@name.inspect}: #{error.message}")
+    end
+
     # Element-wise comparisons, producing a boolean series.
     #
     # `==`, `!=`, `<`, `<=`, `>`, `>=` accept another series or a scalar. A
@@ -336,9 +467,80 @@ module Prism
     end
 
     # Number of distinct values, with null counted as one value (Polars'
-    # contract, so `n_unique == unique.size`).
+    # contract, so `n_unique == unique.size`). An empty column has none, which
+    # also covers a series with no chunks at all.
     def n_unique : Int64
+      return 0_i64 if empty?
+
       Aggregates.count_distinct(to_arrow, @name)
+    end
+
+    # Rows ordered by value: `NULLS LAST` unless `nulls: :first`, sorted
+    # ascending unless `order: :desc` — the keywords `DataFrame#sort_by` takes.
+    #
+    # The order is `Prism::SortEngine`'s, the same one `sort_by` and `group_by`
+    # use, so a column and a one-column frame sort identically for every dtype
+    # the engine handles (nested and dictionary columns included). Sorting is
+    # global, so the result is one chunk, like `DataFrame#sort_by`.
+    def sort(*, order : Symbol = :asc, nulls : Symbol = :last) : Series
+      return self if size <= 1
+
+      array = to_arrow
+      options = Arrow::SortOptions.new(order == :desc, nulls == :first)
+      indices = SortEngine.indices([Arrow::SortColumn.new(array, options)])
+
+      Series.new(@name, [Arrow.take(array, indices)] of Arrow::ArrayBase, @dtype)
+    end
+
+    # `length` rows starting at `offset`, clamped to the available rows; the
+    # series half of `DataFrame#slice`. A window inside one chunk stays a view of
+    # that chunk, and a window past the end is an empty series.
+    def slice(offset : Int, length : Int) : Series
+      raise ArgumentError.new("offset must be >= 0 (got #{offset})") if offset < 0
+      raise ArgumentError.new("length must be >= 0 (got #{length})") if length < 0
+
+      selected = [] of Arrow::ArrayBase
+      position = 0_i64
+      remaining = length.to_i64
+
+      @chunks.each do |chunk|
+        break if remaining <= 0
+
+        width = chunk.len.to_i64
+        next_position = position + width
+
+        if next_position <= offset
+          position = next_position
+          next
+        end
+
+        start = Math.max(offset.to_i64 - position, 0_i64)
+        take = Math.min(width - start, remaining)
+        if take > 0
+          selected << chunk.slice(start.to_i32, take.to_i32)
+          remaining -= take
+        end
+
+        position = next_position
+      end
+
+      Series.new(@name, selected, @dtype)
+    end
+
+    # First `n` rows. Returns `self` when `n` covers the whole column.
+    def head(n : Int) : Series
+      raise ArgumentError.new("n must be >= 0 (got #{n})") if n < 0
+      return self if n >= size
+
+      slice(0, n)
+    end
+
+    # Last `n` rows. Returns `self` when `n` covers the whole column.
+    def tail(n : Int) : Series
+      raise ArgumentError.new("n must be >= 0 (got #{n})") if n < 0
+      return self if n >= size
+
+      slice((size - n.to_i64).to_i, n)
     end
 
     # Edge: returns the column as one Arrow array, concatenating chunks.
@@ -510,13 +712,24 @@ module Prism
       end
     end
 
-    # Chunk pairs for an element-wise operation. Series whose chunking differs
-    # are consolidated first; equal chunking is used as-is.
+    # Chunk pairs for an element-wise operation. Series whose chunks line up are
+    # used as they are; anything else is consolidated first, so two series with
+    # the same row count but different chunk boundaries still compare row for
+    # row.
     private def comparable_chunks(other : Series) : Array(Tuple(Arrow::ArrayBase, Arrow::ArrayBase))
-      if @chunks.size == other.chunks.size
+      if same_chunking?(other)
         @chunks.zip(other.chunks).map { |(left, right)| {left, right} }
       else
         [{to_arrow, other.to_arrow}]
+      end
+    end
+
+    # Whether both series have the same number of chunks of the same widths.
+    private def same_chunking?(other : Series) : Bool
+      return false unless @chunks.size == other.chunks.size
+
+      @chunks.each_with_index.all? do |chunk, index|
+        chunk.len == other.chunks[index].len
       end
     end
 
@@ -533,9 +746,15 @@ module Prism
         )
       end
 
-      chunks = comparable_chunks(other).map do |(left, right)|
-        Kernels.apply_op(op, left, right)
-      end
+      chunks = if size == 0
+                 # Two empty series can disagree on chunk shape (no chunks vs
+                 # one empty chunk); there is nothing to compare either way.
+                 [] of Arrow::ArrayBase
+               else
+                 comparable_chunks(other).map do |(left, right)|
+                   Kernels.apply_op(op, left, right)
+                 end
+               end
 
       Series.new(@name, chunks, Arrow::DataType.boolean)
     end

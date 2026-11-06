@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(702 examples, ~30 s warm). The table below is the only place that tracks status;
+(736 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -51,8 +51,10 @@ kernels `arrow-cr` already ships, and the Phase 38 case/trim expressions plus th
 `std`/`var` delegation, the Phase 39 `fill_null(strategy:)` over Arrow's
 forward/backward kernels, the Phase 40 column-level expressions
 (`shift`/`diff`/`rank` on a chunked frame, plus the two optimizer rewrites that
-were moving work across them), and the Phase 41 `rank` on decimal columns, which
-the `fab3c36` kernel bump made possible. Phases 0–41 are closed apart from the
+were moving work across them), the Phase 41 `rank` on decimal columns, which the
+`fab3c36` kernel bump made possible, and the Phase 42 `Series` verbs
+(arithmetic, `sort`, `slice`/`head`/`tail`) plus the one arithmetic dtype table
+`Series` and expressions now share. Phases 0–42 are closed apart from the
 cosmetic local folder rename.
 
 **Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
@@ -107,12 +109,15 @@ this line is the record of what the suite below was run against.
    the IO options, 36 the dtypes `arrow-cr` gained later, and Phase 40 the
    expression nodes under a *chunked* frame, which is where the bugs Phase 40
    closed came from. Phase 41 came from the dependency instead: once the kernel
-   ranked decimals, the Prism-side exclusion was the only thing left. Thinnest
-   oracles now: `Series` verbs (no arithmetic, `sort`, `head`/`tail` — a feature
-   gap rather than a failing case) and typed frames (`define_schema` round-trips
-   and `S::Row` against `DataFrame#rows`).
+   ranked decimals, the Prism-side exclusion was the only thing left, and Phase
+   42's probe of the `Series` surface found a temporal arithmetic dtype that
+   lied (`timestamp - timestamp` declared a timestamp) plus a duration unit that
+   materialized 1000x small (`shard_issues/arrow-cr.6.md`). Thinnest oracles now:
+   typed frames (`define_schema` round-trips and `S::Row` against
+   `DataFrame#rows`), and `Series` aggregates against their `Expr` spellings
+   (`std`/`var`/`median` exist on one surface and not the other).
 4. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
-   26–41, one of which (`is_in`) came from a downstream report. The tag goes on
+   26–42, one of which (`is_in`) came from a downstream report. The tag goes on
    when a consumer needs it, not on a schedule.
 
 **Closed, do not re-open:** hash-based grouping. Measured twice. Before Phase 15
@@ -122,10 +127,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **702 examples**.
-`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**703**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**706**, ~1 min); with both
-set the suite is **707**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **736 examples**.
+`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**737**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**740**, ~1 min); with both
+set the suite is **741**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -138,8 +143,9 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–41 follow
-them, the last being `rank` on decimal columns (Phase 41).
+round-trip oracle and `2220ccf` the status-block record; phases 33–42 follow
+them, the last being the `Series` verbs and the shared arithmetic dtype table
+(Phase 42).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -196,6 +202,7 @@ so a new feature starts from a clean tree.
 | 39 | `fill_null(strategy:)`: forward/backward fill over Arrow's kernels | **done** |
 | 40 | Column-level expressions (`shift`/`diff`/`rank`) on a chunked frame | **done** |
 | 41 | `rank` accepts decimal columns, now that the kernel ranks every width | **done** |
+| 42 | `Series` verbs: arithmetic, `sort`, `slice`/`head`/`tail`, and one arithmetic dtype table | **done** |
 
 ---
 
@@ -928,13 +935,19 @@ so these wait for the kernel rather than being hand-rolled.
 
 `name`, `dtype`, `size`, `count`, `null_count`, `to_a`, `to_arrow`, `each`,
 `each_chunk`, `sum`, `mean`, `min`, `max`, `unique`, `n_unique`, `[]`/`[]?`,
-`value(i)`, plus element-wise `== != < <= > >=` against another series or a
-scalar.
+`is_null`, `is_in`, `fill_null` (value or `strategy:`), `cast`,
+`sort`, `slice`, `head`, `tail`, element-wise `== != < <= > >=` against another
+series or a scalar, and element-wise arithmetic (`+ - * / %`, unary `-`, series
+or literal).
 
 All of the above is implemented (Phases 1–4 for the aggregates and access,
 Phase 9b for `is_null`, `fill_null`, `cast` and element-wise `==`, phase 12 for
 the remaining comparison operators and scalar coercion, Phase 39 for
-`fill_null(strategy:)`).
+`fill_null(strategy:)`, Phase 42 for arithmetic and the row-selecting verbs).
+Every verb follows the same rule as its expression or frame counterpart —
+arithmetic through `Prism::Coerce.arithmetic_plan` and the same `Arrow` kernels,
+`sort` through `Prism::SortEngine`, `slice`/`head`/`tail` through chunk views —
+rather than re-deciding dtype, null or ordering semantics on a third surface.
 
 ## 7. Deviations from the proposed sample API
 
@@ -1015,7 +1028,30 @@ integer *literals* adopt the column's scale, and mixed decimal widths are
 promoted to the wider storage kind (a lossless cast).
 
 Non-numeric operands (`Utf8 + Int64`) raise `Prism::DtypeError` at
-`dtype(schema)` time — before any data is touched.
+`dtype(schema)` time — before any data is touched. The same check now reaches
+same-typed non-arithmetic pairs (`Utf8 + Utf8`), which used to reach the kernel
+and raise an `Arrow::ArrowError` naming no column.
+
+Temporal pairs follow the pairs the kernels actually implement, in one table
+(`Coerce.arithmetic_plan`) that `Prism::Series` shares with `Prism::Binary`:
+
+| Pair | Operation | Result |
+| --- | --- | --- |
+| `Timestamp(u)` − `Timestamp(u)` | `-` | `Duration(u)` |
+| `Timestamp(u)` ± `Duration(u)` | `+`/`-` | `Timestamp(u)` |
+| `Duration(u)` + `Timestamp(u)` | `+` | `Timestamp(u)` |
+| `Timestamp(u)` ± `Interval` | `+`/`-` | `Timestamp(u)` |
+| `Duration(u)` ± `Duration(u)` | `+`/`-` | `Duration(u)` |
+| `Date32` − `Date32` | `-` | `Duration(Second)` |
+| `Date64` − `Date64` | `-` | `Duration(Millisecond)` |
+| `Date32`/`Date64` ± `Interval` | `+`/`-` | the date dtype |
+| `Interval` ± `Interval` (same unit) | `+`/`-` | the interval dtype |
+| `Interval` × `Int64`, `Int64` × `Interval` | `*` | the interval dtype |
+| `Interval(MonthDayNano)` × `Float64` | `*` | `Interval(MonthDayNano)` |
+
+Anything else (`Timestamp + Timestamp`, `Date + Date`, a mixed date/timestamp
+subtraction, a float times a non-nanosecond interval) raises `Prism::DtypeError`
+naming both dtypes, because the kernel would refuse it after the first chunk.
 
 ### 8.3 Temporals
 
@@ -2963,6 +2999,68 @@ Suite: 702 examples.
   sound because one column has one dtype; it would not be sound to rank values
   drawn from two decimal scales in one array, which nothing does.
 
+### Phase 42 — `Series` verbs, and the arithmetic dtype table they share (done)
+
+The plan's thinnest oracle was the `Series` surface: every verb had been added
+through the frame or the expression, and the column type itself had no
+arithmetic and no way to be ordered or windowed. One screen of calls against a
+three-chunk series found the gap, and two bugs behind it:
+
+- **`Timestamp - Timestamp` declared a `Timestamp`.** The kernel returns a
+  `Duration`, so `df.with_column("elapsed", col("end") - col("start"))` died
+  inside `RecordBatch` with `column types must match schema types`. The same
+  was true of `Date32 - Date32`/`Date64 - Date64` (a duration), and
+  `Timestamp + Duration` was refused by coercion even though the kernel
+  implements it. The dtype rule was "unify both sides", which only describes
+  operations whose result dtype is an operand's.
+- **A millisecond duration materialized 1000x too small.** `date64 - date64` is
+  the first column Prism could produce with that dtype, and
+  `arrow-cr`'s `as_duration_with_data_type` scales it like microseconds —
+  filed as [`shard_issues/arrow-cr.6.md`](../shard_issues/arrow-cr.6.md), with
+  the unit scaling moved into `Prism::Values` (no `lib/` patch).
+
+Both are answered by one table. `Prism::Coerce.arithmetic_plan(op, left, right)`
+returns what each side must be cast to and what the kernel produces, covering
+the numeric widening rule, the decimal Hive rules, and the temporal pairs
+Arrow's kernels actually implement (§8.2). `Prism::Binary` declares
+`plan.result` and casts each side to its own operand dtype, so the schema and the
+array cannot disagree; `Prism::Series` calls the same function, so a column and
+the expression over it cannot disagree either. A pair with no arithmetic meaning
+is refused before any chunk is read, naming both dtypes — including `Utf8 + Utf8`,
+which used to reach the kernel and raise an `Arrow::ArrowError` naming no column.
+
+The verbs themselves: `+`, `-`, `*`, `/`, `%` against another series or a
+literal, unary `-`; `sort(order:, nulls:)` through `Prism::SortEngine` (the same
+strategy `sort_by` and `group_by` use, so nested and dictionary columns order
+identically) collapsing to one chunk; and `slice(offset, length)`, `head(n)` and
+`tail(n)` as chunk views. Series whose chunk boundaries differ are consolidated
+for the operation rather than compared chunk-by-chunk by count, which also fixed
+`Series#==` between two such series. `n_unique` on a series with no chunks
+answers 0 instead of raising.
+
+**Acceptance:** `spec/prism/series_verbs_spec.cr` covers arithmetic against a
+series and a literal, dtype widening, decimals, chunk-aligned and misaligned
+operands, empty series, unary minus on numeric/duration/refused columns, the
+`DtypeError` and `ArgumentError` paths, the kernel's own divide-by-zero error,
+`sort` in both directions and both null placements (compared against
+`DataFrame#sort_by`), `slice`/`head`/`tail` across chunk boundaries and their
+empty and out-of-range shapes, plus an oracle that runs seven dtype pairs through
+both `Series` arithmetic and the equivalent expression and compares dtype and
+values. `spec/prism/temporal_arithmetic_spec.cr` pins every row of the temporal
+table and every refusal, and `spec/prism/values_spec.cr` pins the four duration
+units materializing the same second.
+
+**Notes carried forward:**
+
+- **A dtype rule that names one target cannot describe arithmetic.** Comparisons
+  unify; arithmetic can change the kind. Splitting "what each side becomes" from
+  "what comes out" was what made the temporal half expressible, and it let both
+  surfaces share the table instead of each growing its own special cases.
+- **A new materializable dtype is a new Values case.** The millisecond duration
+  had been in `Values` for phases, but nothing reachable produced one, so its
+  unit bug never showed. Phase 36 and this phase both found value bugs by adding
+  a producer of a dtype the suite could not previously reach.
+
 ## 13. Testing strategy
 
 - Spec layout mirrors `src/prism/`. See
@@ -3652,6 +3750,7 @@ forgotten; if an item becomes urgent, it moves up rather than disappearing.
 | Crystal's stdlib `CSV` as the lexer for `read_csv` | measured (Phase 32): stdlib lex + builders was 1.4–2.2x faster than `arrow-cr`'s reader on 1e6×4, and writes no faster, but the typed half is arrow-cast's parsers (dates, times, timestamps, durations, intervals, decimals) and `CSV.parse` materialises every cell where `arrow-cr` streams batches. `batch_size` was ruled out as the cause. Filed as `shard_issues/arrow-cr.done.4.md` and fixed upstream in `fab3c36`; the reader is now 0.62–0.66x of the stdlib path, so a second reader inside Prism stays declined | closed |
 | Polars' `extra_columns='ignore'` / `missing_columns='insert'` for `read_csv(schema:)` | both silently accept a schema that does not match the file (ignore a column, or invent one full of nulls). Prism raises instead; a caller who wants either behaviour has not appeared | when a caller hits it |
 | Integer division by zero raises instead of yielding null | Polars' `floordiv`/`mod` return null; `arrow-cr`'s checked kernels raise `Arrow::ArrowError: Divide by zero error`, and `Binary#nullable?` relies on that to claim a non-null operand pair gives a non-null result. Aligning would mean an upstream kernel change (or a Prism-level null-on-zero), not a local patch | if a caller wants Polars' null, or if `arrow-cr` changes it |
+| A millisecond duration materializes 1000x too small | `arrow-cr`'s `as_duration_with_data_type` scales `.millisecond?` like `.microsecond?` (`shard_issues/arrow-cr.6.md`). Prism scales the value itself in `Values.duration_value` rather than patching `lib/`; the four units are pinned by `spec/prism/values_spec.cr` | when `arrow-cr` fixes it (delegate back to `value_as_duration`) |
 | `group_by` key and aggregate fields stay nullable even when the operand cannot be null | a nullable field may hold no nulls, so the conservative claim is safe, and the plan runs the eager verb on a zero-row frame so the two cannot disagree; tightening it means teaching the aggregate layer the same rule | when a caller needs the non-null flag downstream (a Parquet schema, a `concat` with a non-null source) |
 | Polars' `limit:` on forward/backward fill (`forward_fill(limit=n)`) | the `arrow-cr` kernels have no limit parameter — neither do the pinned C++ `FillNullForward`/`Backward` — so a bounded fill would be a Prism-side pass over the filled column, i.e. a second copy to save nothing on the whole-column case | when a caller wants a bounded fill |
 

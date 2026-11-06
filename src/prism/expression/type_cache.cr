@@ -9,6 +9,7 @@ module Prism
   class TypeCache
     def initialize(@schema : Arrow::Schema)
       @dtypes = {} of String => Arrow::DataType
+      @plans = {} of String => Coerce::ArithmeticPlan
       @targets = {} of String => Arrow::DataType
       @coins = {} of String => Bool
     end
@@ -28,14 +29,27 @@ module Prism
       resolved
     end
 
-    # Dtype a binary operation between `left` and `right` runs in.
-    def coercion_target(left : Expr, right : Expr) : Arrow::DataType
+    # The dtype a comparison between `left` and `right` runs in, resolved once
+    # per execution.
+    def target(left : Expr, right : Expr) : Arrow::DataType
       key = "#{left.key}|#{right.key}"
       cached = @targets[key]?
       return cached if cached
 
       resolved = Coerce.target(left, right, @schema, self)
       @targets[key] = resolved
+      resolved
+    end
+
+    # The arithmetic plan for `op` between `left` and `right`, resolved once per
+    # execution instead of once per batch.
+    def arithmetic_plan(op : BinaryOp, left : Expr, right : Expr) : Coerce::ArithmeticPlan
+      key = "#{op.key_name}|#{left.key}|#{right.key}"
+      cached = @plans[key]?
+      return cached if cached
+
+      resolved = Coerce.arithmetic_plan(op, left, right, @schema, self)
+      @plans[key] = resolved
       resolved
     end
   end

@@ -137,6 +137,23 @@ describe Prism::Values do
         .should eq([Bytes[1_u8, 2_u8], nil])
     end
 
+    it "extracts a duration at its unit's scale" do
+      # The same physical second in every unit. A millisecond column used to
+      # materialize 1000x too small (`shard_issues/arrow-cr.6.md`).
+      {
+        Arrow::TimeUnit::Second      => [1_i64],
+        Arrow::TimeUnit::Millisecond => [1_000_i64],
+        Arrow::TimeUnit::Microsecond => [1_000_000_i64],
+        Arrow::TimeUnit::Nanosecond  => [1_000_000_000_i64],
+      }.each do |unit, values|
+        array = Arrow::PrimitiveArray(Int64)
+          .from_nullable([values.first, nil])
+          .with_data_type(Arrow::DataType.duration(unit))
+
+        extract_consistently(array).should eq([1.second, nil])
+      end
+    end
+
     it "extracts a run-end encoded column as its logical values" do
       # runs: two 5s, then one null — three logical rows from two runs.
       array = Arrow::RunArray(Int32).try_new(
