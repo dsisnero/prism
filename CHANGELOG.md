@@ -106,6 +106,11 @@ All notable changes to this project are documented here. This project adheres to
   cells (a zero width renders only the header), and passes `width:`/`height:`/
   `dtypes:`/`focus:` through. `examples/viewer.cr` now uses it instead of its own
   rows/columns formatter.
+- `spec/prism/fill_null_spec.cr`, the `fill_null` matrix: the value form's
+  per-column flags and values (including a decimal taking an integer), the hash
+  form and its errors, the strategy's cross-chunk carry, chunked-vs-whole
+  equality, the strategy refusal on a dictionary column, the no-op null fill,
+  zero-row/zero-batch frames and the `Series` forms.
 - `spec/prism/combine_spec.cr`, the `concat`/`hstack` matrix: chunk collapse,
   zero-row seeds in both directions, the all-empty schema rule, nullability
   mismatches, the column/dtype diagnostics, column-less frames, and `hstack`'s
@@ -205,6 +210,11 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- `fill_null(nil)` no longer widens the schema: filling nulls with null changes
+  nothing, so a non-null column keeps its flag and a nullable one keeps its own
+  (`FillNull#nullable?` now reads the operand first and the replacement only
+  where the operand had holes). The same rule tightens the ordinary case where a
+  non-null column is filled from a nullable expression.
 - `hstack` of two column-less frames returns the empty frame instead of asking
   Arrow for a record batch with no columns (`ArrowError: must either specify a
   row count or at least one column`).

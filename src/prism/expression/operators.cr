@@ -171,6 +171,9 @@ module Prism
       IsIn.new(self, values, nulls_equal)
     end
 
+    # Replaces nulls with `value`. The column drops its nullable flag when the
+    # replacement cannot be null; a null replacement changes nothing, so the
+    # operand's flag is kept.
     def fill_null(value : Number | String | Bool | Time | Nil) : Expr
       FillNull.new(self, Prism.lit(value))
     end

@@ -613,9 +613,14 @@ module Prism
       target
     end
 
-    # Filling removes nulls; the result is only nullable if the replacement can
-    # itself be null.
+    # Filling removes an operand's nulls, so a replacement that cannot be null
+    # makes the column non-null. A nullable replacement only matters where the
+    # operand had a hole, which is why a non-null operand stays non-null even
+    # when filled with null — and why filling nulls with null, a no-op, cannot
+    # widen a solid column.
     def nullable?(schema : Arrow::Schema) : Bool
+      return false unless @operand.nullable?(schema)
+
       @replacement.nullable?(schema)
     end
 

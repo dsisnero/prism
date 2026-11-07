@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(856 examples, ~30 s warm). The table below is the only place that tracks status;
+(865 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -65,8 +65,9 @@ empty-frame CSV header), the Phase 50 join key dtype matrix (lossless numeric
 key widening), the Phase 51 display matrix, the Phase 52 `bubbles` table
 adapter, the Phase 53 `cast(overflowing: true)` — Polars' `wrap_numerical` — on
 all four surfaces, the Phase 54 styled-renderer matrix, the Phase 55
-error-context matrix, and the Phase 56 `concat`/`hstack` matrix. Phases 0–56 are
-closed apart from the cosmetic local folder rename.
+error-context matrix, the Phase 56 `concat`/`hstack` matrix, and the Phase 57
+`fill_null` matrix. Phases 0–57 are closed apart from the cosmetic local folder
+rename.
 
 **Dependencies verified against:** `arrow-cr` `4cea6a1` (bumped 2026-11-06 by a
 full `shards update` from `fab3c36`: 28 commits of `arrow-ord` comparison/sort
@@ -153,10 +154,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **856 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**858**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**860**, ~1 min); with both
-set the suite is **862**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **865 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**867**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**869**, ~1 min); with both
+set the suite is **871**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -169,8 +170,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–56 follow
-them, the last being the `concat`/`hstack` matrix (Phase 56).
+round-trip oracle and `2220ccf` the status-block record; phases 33–57 follow
+them, the last being the `fill_null` matrix (Phase 57).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -242,6 +243,7 @@ so a new feature starts from a clean tree.
 | 54 | Styled-renderer matrix: every border, wide cells, the labelled fallback, no empty box | **done** |
 | 55 | Error-context matrix: every failure path names the column, mask or expression | **done** |
 | 56 | `concat`/`hstack` matrix: chunking, nullability, seeds, and a column-less `hstack` | **done** |
+| 57 | `fill_null` matrix: the three forms, flags, chunk carry, and the no-op fill | **done** |
 
 ---
 
@@ -3732,6 +3734,47 @@ zero-row frames, and the row-count/duplicate errors. Suite: 856 examples.
   no values, so its nullability cannot break the column it joins; a one-row frame
   can, which is why the check moves with the row count rather than the schema.
 
+### Phase 57 — the `fill_null` matrix (done)
+
+The probe asked all three forms the same questions: the value form across
+integer, float, string, boolean, decimal and dictionary columns; the per-column
+hash form with a fitting and an unfitting value; and `strategy:` forward and
+backward across a chunk boundary, plus the dtypes the kernel refuses. The forms
+agreed with their documented rules — a value fills only the columns whose family
+it fits and leaves the others' data and flags alone, a decimal takes an integer
+replacement, the hash form is strict and names the column, the strategy carries
+across chunks and keeps every flag because the column's edges survive — except
+one:
+
+```text
+df.fill_null(nil)   # a no-op that changed no value...
+# before: every column became nullable
+# after:  every column keeps its flag
+```
+
+`FillNull#nullable?` asked whether the *replacement* could be null, so filling
+with `nil` widened a solid column while changing nothing. The rule is now
+two-sided: a non-null operand never reads the replacement, so the result is
+non-null; a nullable operand takes the replacement's flag. That also tightens
+the ordinary case where a non-null column is filled from a nullable expression.
+
+**Acceptance:** `spec/prism/fill_null_spec.cr` is the matrix — the value form's
+per-column flags and values, the float form, the hash form and its two errors,
+the strategy's cross-chunk carry and unchanged flags, chunked-vs-whole equality,
+the strategy refusal for a dictionary column, the no-op null fill on solid and
+holey operands (frame and expression), zero-row and zero-batch frames, and the
+`Series` forms. Suite: 865 examples.
+
+**Notes carried forward:**
+
+- **"Nullable in" does not mean "nullable out".** The old rule was a good
+  approximation and wrong in both directions: it widened a no-op, and it missed
+  that a solid operand never consults its replacement. Nullability follows the
+  data flow, per operand.
+- **A no-op verb must be a no-op in the schema too.** Filling nulls with null
+  reads as a harmless call; widening the schema turns it into a `concat` failure
+  three steps later.
+
 ## 13. Testing strategy
 
 - Spec layout mirrors `src/prism/`. See
@@ -4420,6 +4463,8 @@ forgotten; if an item becomes urgent, it moves up rather than disappearing.
 | Floats nested inside list/struct/map key columns are still `totalOrder` | reaching a float child means rebuilding the parent layout; nested key columns are rare and the limit is documented in `Prism::RowKeys` | 17 (done) |
 | Crystal's stdlib `CSV` as the lexer for `read_csv` | measured (Phase 32): stdlib lex + builders was 1.4–2.2x faster than `arrow-cr`'s reader on 1e6×4, and writes no faster, but the typed half is arrow-cast's parsers (dates, times, timestamps, durations, intervals, decimals) and `CSV.parse` materialises every cell where `arrow-cr` streams batches. `batch_size` was ruled out as the cause. Filed as `shard_issues/arrow-cr.done.4.md` and fixed upstream in `fab3c36`; the reader is now 0.62–0.66x of the stdlib path, so a second reader inside Prism stays declined | closed |
 | Polars' `extra_columns='ignore'` / `missing_columns='insert'` for `read_csv(schema:)` | both silently accept a schema that does not match the file (ignore a column, or invent one full of nulls). Prism raises instead; a caller who wants either behaviour has not appeared | when a caller hits it |
+| `fill_null` a dictionary column with a value | `Coerce.fillable?` keeps a value from crossing families, and the fill kernel needs equal dtypes, so a dictionary column is skipped (frame-wide) or refused (named) rather than decoded, filled and re-encoded; cast the column to its value type, fill, and cast back | when a caller needs it, or when the kernel grows a dictionary arm |
+| `fill_null(strategy:)` on a dictionary, list, struct or map | the forward/backward kernels cover the primitive, string and binary layouts only; Prism raises a `DtypeError` naming the column rather than leaving holes silently | when the kernel gains the container arms |
 | `overflowing: true` on a decimal-to-integer pair | the kernel covers the primitive numeric widths; `arrow-cr` records `DecimalToIntegerMixin::ToInteger` wrapping as a follow-up, so a decimal pair follows `strict` | when the kernel gains the decimal arm |
 | Integer division by zero raises instead of yielding null | Polars' `floordiv`/`mod` return null; `arrow-cr`'s checked kernels raise `Arrow::ArrowError: Divide by zero error`, and `Binary#nullable?` relies on that to claim a non-null operand pair gives a non-null result. Aligning would mean an upstream kernel change (or a Prism-level null-on-zero), not a local patch | if a caller wants Polars' null, or if `arrow-cr` changes it |
 | A millisecond duration materializes 1000x too small | `arrow-cr`'s `as_duration_with_data_type` scales `.millisecond?` like `.microsecond?` (`shard_issues/arrow-cr.6.md`). Prism scales the value itself in `Values.duration_value` rather than patching `lib/`; the four units are pinned by `spec/prism/values_spec.cr` | when `arrow-cr` fixes it (delegate back to `value_as_duration`) |

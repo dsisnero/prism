@@ -222,11 +222,13 @@ here. The closest thing in the codebase is
 `predicate_non_null_column_outputs` (`polars-plan/src/plans/aexpr/properties/`),
 which reasons the same way about which expressions can materialize nulls. Prism's
 version keeps that reasoning at the column level: `cast` keeps its operand's flag,
-`fill_null` drops it (the nulls are gone), a comparison or arithmetic column is
-null only where an operand is, `count`/`count_all`/`n_unique` never null, the
-value aggregates (`sum`, `mean`, `min`, `max`, `median`, `first`, `last`) follow
-their operand — a group always has at least one row — and `std`/`variance` stay
-nullable because a one-value group has no sample deviation. The point is that
+`fill_null` drops it when the replacement cannot be null and keeps the operand's
+when it can (filling nulls with null is a no-op and must not widen the
+schema), a comparison or arithmetic column is null only where an operand is,
+`count`/`count_all`/`n_unique` never null, the value aggregates (`sum`, `mean`,
+`min`, `max`, `median`, `first`, `last`) follow their operand — a group always
+has at least one row — and `std`/`variance` stay nullable because a one-value
+group has no sample deviation. The point is that
 the eager verb and the plan answer it through one function (`Expr#nullable?`), so
 `df.cast(...)` and `df.lazy.cast(...).collect` compose — the same `concat`
 accepts both.
