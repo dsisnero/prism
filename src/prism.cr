@@ -32,6 +32,7 @@ require "./prism/membership"
 require "./prism/aggregates"
 require "./prism/expression/aggregations"
 require "./prism/grouped_agg"
+require "./prism/one_call"
 
 require "./prism/sort_engine"
 

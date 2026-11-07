@@ -389,7 +389,6 @@ module Prism
 
     def aggregate(columns : Hash(String, Expr)) : LazyFrame
       # An aggregate reusing a key's name would produce two columns of that name.
-      key_names = @keys.map { |key| Prism::GroupBy.key_name(key) }
       columns.each_key do |name|
         next unless key_names.includes?(name)
 
@@ -402,6 +401,60 @@ module Prism
       LazyFrame.new(
         Plan::GroupBy.new(@input, @keys, columns, @null_keys, @maintain_order)
       )
+    end
+
+    # One-call aggregates, mirroring `Prism::GroupBy` through the same rule:
+    # the output keeps the input column's name, the default set is every eligible
+    # column that is not a key, and a key is never an aggregate column.
+    #
+    # ```
+    # lf.group_by("region").sum("price", "qty")
+    # lf.group_by("region").mean
+    # lf.group_by("region").count
+    # ```
+    {% for name, member in {sum: "Sum", mean: "Mean", min: "Min", max: "Max",
+                            median: "Median", std: "Std", var: "Variance",
+                            n_unique: "NUnique"} %}
+      def {{name.id}}(*columns : String | Symbol) : LazyFrame
+        one_call(AggFn::{{member.id}}, columns)
+      end
+
+      def {{name.id}} : LazyFrame
+        one_call(AggFn::{{member.id}}, [] of String)
+      end
+    {% end %}
+
+    # Non-null counts per column. With no column names this is one `count` column
+    # holding the number of rows in each group, like the eager verb.
+    def count(*columns : String | Symbol) : LazyFrame
+      one_call(AggFn::Count, columns)
+    end
+
+    def count : LazyFrame
+      schema = @input.schema
+      aggregate(
+        OneCall.row_count(
+          key_names, key_columns, schema.fields.map(&.name)
+        )
+      )
+    end
+
+    private def one_call(
+      fn : AggFn,
+      columns : Enumerable(String | Symbol),
+    ) : LazyFrame
+      schema = @input.schema
+      aggregate(
+        OneCall.aggregates(fn, columns, key_names, schema.fields)
+      )
+    end
+
+    private def key_names : Array(String)
+      @keys.map { |key| Prism::GroupBy.key_name(key) }
+    end
+
+    private def key_columns : Array(String)
+      @keys.compact_map { |key| OneCall.key_column(key) }
     end
 
     def agg(*exprs : Expr) : LazyFrame

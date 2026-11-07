@@ -69,6 +69,12 @@ All notable changes to this project are documented here. This project adheres to
   `DataFrame`/`GroupBy` — the declaration no longer describes those columns, and
   `from_dataframe` is the way back in. Typed rows already matched
   `DataFrame#rows` for every declared dtype; the spec now compares them.
+- `LazyGroupBy` one-call aggregates: `sum`, `mean`, `min`, `max`, `median`,
+  `std`, `var`, `n_unique` and `count`, in both the named and the default
+  ("every eligible column") forms, matching the eager `GroupBy` verb for verb.
+  The naming, eligibility, key-exclusion and error rules now live in one place
+  (`Prism::OneCall`), so a lazy caller gets the same `ColumnNotFound`,
+  `DuplicateColumn` or `DtypeError` at plan time.
 - `LazyFrame#top_n(count, *keys, order:, nulls:)` and `#with_row_index(name,
   offset:)`, the last two eager verbs without a lazy spelling. `top_n` is
   `sort_by(...).head(count)`, so the optimizer's bounded sort does the work;
@@ -146,6 +152,10 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- `group_by(key).count` counts rows from a real column when the key is aliased:
+  `group_by(col("k").alias("key")).count` used to build its row count from
+  `"key"`, which is not a column, and raised `ColumnNotFound`. The source is now
+  the plain column the key reads, or the first column.
 - Projection pruning no longer hands a Parquet scan an empty column list when the
   only required column is computed above it — `scan.with_column("x",
   lit(1)).select("x")` used to die with "select needs at least one column". An

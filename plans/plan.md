@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(770 examples, ~30 s warm). The table below is the only place that tracks status;
+(774 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -58,9 +58,9 @@ were moving work across them), the Phase 41 `rank` on decimal columns, which the
 aggregates (`std`/`variance`/`median`), which are the expression aggregates
 themselves, the Phase 44 typed-frame verb parity plus the reserved-field guard,
 the Phase 45 tightened `group_by` nullability (keys and aggregates, through one
-`Expr#nullable?`), and the Phase 46 lazy parity for `top_n`/`with_row_index` plus
-the Parquet scan oracle. Phases 0–46 are closed apart from the cosmetic local
-folder rename.
+`Expr#nullable?`), the Phase 46 lazy parity for `top_n`/`with_row_index` plus
+the Parquet scan oracle, and the Phase 47 lazy one-call aggregates over one
+shared rule. Phases 0–47 are closed apart from the cosmetic local folder rename.
 
 **Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
 `ca106f2`: 5 commits — the decimal-rank fix in `c1c5db8` and the two CSV reader
@@ -124,11 +124,14 @@ this line is the record of what the suite below was run against.
    `spec/prism/multi_batch_spec.cr`), and Phase 46's **Parquet multi-row-group**
    probe came back clean too: projection, predicate, limit, offset and the
    lazy pipelines (including sort-plus-window and group-by-plus-window) all
-   match the eager answer, pinned by `spec/prism/scan_spec.cr`. Thinnest oracle
-   now: the **`group_by` one-call aggregates** (`sum`/`mean`/`std`/`variance`/
-   `median`/`count`/`min`/`max`/`n_unique`) against their expression spellings —
-   values, dtypes and the Phase 45 nullability — on a frame with nulls and
-   chunks.
+   match the eager answer, pinned by `spec/prism/scan_spec.cr`. Phase 47 ran the
+   **one-call aggregate** matrix (`sum`/`mean`/`std`/`variance`/`median`/`count`/
+   `min`/`max`/`n_unique`, named and default) against the expression spellings —
+   schema, dtypes, nullability and rows, on a chunked frame with nulls — and
+   found the eager side clean but the lazy side missing the verbs. Thinnest
+   oracle now: the **join option matrix** — every `how`, `on` vs
+   `left_on`/`right_on`, several keys, `suffix`, `coalesce` and `nulls_equal` —
+   against hand-built expectations, with both sides chunked.
 4. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
    26–44, one of which (`is_in`) came from a downstream report. The tag goes on
    when a consumer needs it, not on a schedule.
@@ -140,10 +143,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **770 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**772**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**774**, ~1 min); with both
-set the suite is **776**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **774 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**776**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**778**, ~1 min); with both
+set the suite is **780**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -156,8 +159,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–46 follow
-them, the last being the lazy `top_n`/`with_row_index` parity (Phase 46).
+round-trip oracle and `2220ccf` the status-block record; phases 33–47 follow
+them, the last being the lazy one-call aggregates (Phase 47).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -219,6 +222,7 @@ so a new feature starts from a clean tree.
 | 44 | Typed frames expose the frame's row/schema verbs; reserved field names are rejected up front | **done** |
 | 45 | `group_by` keys and aggregates declare the nullability `Expr#nullable?` can prove | **done** |
 | 46 | `LazyFrame#top_n`/`#with_row_index`, and the multi-row-group scan oracle | **done** |
+| 47 | Lazy one-call aggregates over the rule both `GroupBy` surfaces share | **done** |
 
 ---
 
@@ -3286,6 +3290,48 @@ rows (`top_n` desc/asc/two keys, `with_row_index` default and named/offset);
   the plan.
 - **"Read no columns" is not free.** A scan's projection carries two things, the
   columns and the row count, and only the columns can be empty.
+
+### Phase 47 — lazy one-call aggregates, over one shared rule (done)
+
+The plan's next oracle was the `group_by` one-call matrix. The probe ran every
+aggregate (`sum`, `mean`, `min`, `max`, `median`, `std`, `var`, `n_unique`,
+`count`, and the row `count`) in both the named and the default form, against its
+expression spelling, on a three-batch frame with a null in every column. The
+eager side matched on schema, dtype, nullability and rows everywhere — Phase 45's
+nullability rule included. The gaps were elsewhere:
+
+- **`LazyGroupBy` had no one-call aggregate at all.** `aggregate`/`agg` existed;
+  `lf.group_by("k").sum("v")` did not. The red spec failed to compile.
+- **The row `count` counted from the key's output name.** With an aliased key —
+  `group_by(col("k").alias("key")).count` — the count expression was built from
+  `"key"`, which is not a column, so it raised `ColumnNotFound`. A computed key
+  needed an alias for a different reason (selection), so only the alias form hit
+  it.
+
+**One rule, two surfaces.** `Prism::OneCall` now owns the naming rule (the output
+keeps the input column's name), the eligibility rule (numeric for
+`sum`/`mean`/`median`/`std`/`var`, numeric/boolean/string for `min`/`max`,
+everything for `n_unique`/`count`), the key exclusion and every error
+(`ColumnNotFound`, `DuplicateColumn`, `DtypeError` when nothing is eligible).
+`GroupBy#one_call` and `LazyGroupBy#one_call` both call it; the row count comes
+from `OneCall.row_count`, which counts from the plain column a key reads
+(digging through an alias) or the first column — never from an alias name.
+
+**Acceptance:** `spec/prism/group_one_call_spec.cr` compares every aggregate in
+both forms with its expression spelling, pins the aliased-key row count
+(`[3, 2, 1]` for the three groups of the sample frame), runs the same matrix
+lazily against the eager answers, and checks that the lazy surface raises the
+same `DuplicateColumn`/`ColumnNotFound`/`DtypeError` before the plan runs. Suite:
+774 examples.
+
+**Notes carried forward:**
+
+- **A probe that finds the eager side clean still finds something.** Here it was
+  a whole missing surface plus a key-name bug the eager tests could not see,
+  because every existing count test used a plain key.
+- **A shared rule is also a shared error.** Both surfaces now raise from the same
+  function, so a lazy caller gets `ColumnNotFound` at plan time rather than a
+  surprise at `collect`.
 
 ## 13. Testing strategy
 
