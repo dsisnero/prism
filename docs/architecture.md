@@ -276,6 +276,16 @@ missing. A run-end column is the one dtype that cannot round-trip *exactly*
 through Parquet — Parquet has no run-end encoding, so a write widens it to its
 values dtype — while IPC carries it.
 
+Two value shapes are worth stating because the obvious guess is wrong. A
+`Float16` cell is an `Arrow::Float16` (2-byte bit pattern), not a widened
+`Float32`, so NaN payloads survive materialization. A zoned `Timestamp` cell is
+its **UTC instant**: `Value` has no zone-carrying time, the zone stays in the
+`Arrow::DataType`, and the same instant in two zones materializes identically.
+A temporal dtype whose unit Arrow does not define for it (`Time64` in
+milliseconds, say) cannot be converted at all; `Values` raises
+`Prism::UnsupportedOperation` naming the dtype rather than answering `null` for
+a cell that holds a value.
+
 Literals evaluate to a length-1 `Arrow::Scalar` rather than a broadcast array, so
 `col("price") * 2` does not build an n-element array of 2s. Arrow's kernels
 reject a union of array and scalar, so `Prism::Kernels` narrows the union and

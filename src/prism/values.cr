@@ -317,27 +317,40 @@ module Prism
     end
 
     private def self.collect_datetime(array : Arrow::PrimitiveArray(T)) : Array(Value) forall T
-      out = [] of Value
-      array.len.times do |i|
-        out << (array.null?(i) ? nil : array.value_as_datetime(i))
-      end
-      out
+      collect_temporal(array) { |index| array.value_as_datetime(index) }
     end
 
     private def self.collect_date(array : Arrow::PrimitiveArray(T)) : Array(Value) forall T
-      out = [] of Value
-      array.len.times do |i|
-        out << (array.null?(i) ? nil : array.value_as_date(i))
-      end
-      out
+      collect_temporal(array) { |index| array.value_as_date(index) }
     end
 
     private def self.collect_time(array : Arrow::PrimitiveArray(T)) : Array(Value) forall T
-      out = [] of Value
-      array.len.times do |i|
-        out << (array.null?(i) ? nil : array.value_as_time(i))
+      collect_temporal(array) { |index| array.value_as_time(index) }
+    end
+
+    # One temporal column's values, refusing a dtype whose unit Arrow does not
+    # define for it.
+    #
+    # The `arrow-cr` conversions answer nil where the unit does not apply
+    # (`Time64` is microsecond/nanosecond only, `Time32` second/millisecond
+    # only), and `arrow-cr` still builds such a dtype. Answering nil for every
+    # non-null cell would be a plausible-looking wrong answer, so it raises
+    # naming the dtype instead; a null cell has nothing to convert and stays nil.
+    private def self.collect_temporal(
+      array : Arrow::PrimitiveArray(T),
+      &block : Int32 -> Value
+    ) : Array(Value) forall T
+      Array(Value).new(array.len) do |index|
+        next nil if array.null?(index)
+
+        temporal_value(block.call(index), array.data_type)
       end
-      out
+    end
+
+    # A converted temporal value, or the refusal for a dtype whose unit does not
+    # apply (see `collect_temporal`).
+    private def self.temporal_value(value : Value, data_type : Arrow::DataType) : Value
+      value || raise UnsupportedOperation.new("cannot materialize #{data_type} values")
     end
 
     private def self.collect_duration(array : Arrow::PrimitiveArray(T)) : Array(Value) forall T
@@ -397,15 +410,21 @@ module Prism
     end
 
     private def self.datetime_at(array : Arrow::PrimitiveArray(T), index : Int) : Value forall T
-      array.null?(index) ? nil : array.value_as_datetime(index)
+      return nil if array.null?(index)
+
+      temporal_value(array.value_as_datetime(index), array.data_type)
     end
 
     private def self.date_at(array : Arrow::PrimitiveArray(T), index : Int) : Value forall T
-      array.null?(index) ? nil : array.value_as_date(index)
+      return nil if array.null?(index)
+
+      temporal_value(array.value_as_date(index), array.data_type)
     end
 
     private def self.time_at(array : Arrow::PrimitiveArray(T), index : Int) : Value forall T
-      array.null?(index) ? nil : array.value_as_time(index)
+      return nil if array.null?(index)
+
+      temporal_value(array.value_as_time(index), array.data_type)
     end
 
     private def self.duration_at(array : Arrow::PrimitiveArray(T), index : Int) : Value forall T

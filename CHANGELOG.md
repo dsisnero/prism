@@ -106,6 +106,14 @@ All notable changes to this project are documented here. This project adheres to
   cells (a zero width renders only the header), and passes `width:`/`height:`/
   `dtypes:`/`focus:` through. `examples/viewer.cr` now uses it instead of its own
   rows/columns formatter.
+- `spec/prism/values_matrix_spec.cr`, the `Values` materialization matrix: one
+  34-case dtype table (every numeric width, boolean, the string and binary
+  layouts, `Float16`, all four decimals, the temporal dtypes with zones and
+  units, intervals, every list shape including both views, struct, map,
+  dictionary, run-end encoded and the null type) read whole, one index at a time
+  and through a slice; exact values per family; the `Float16` and zoned-timestamp
+  value shapes; chunked dictionaries, lists and run-end columns; the malformed
+  `Time64(ms)` refusal; and the bounds rule.
 - `spec/prism/group_by_keys_spec.cr`, the `group_by` key matrix: every numeric
   width signed and unsigned (`UInt64` above `Int64::MAX`, `Int64` extremes),
   boolean, the string and binary layouts, `Date32`, `Time32`/`Time64`,
@@ -227,6 +235,12 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- A temporal column whose unit Arrow does not define for it raises
+  `Prism::UnsupportedOperation` naming the dtype instead of materializing every
+  non-null cell as null. Arrow defines `Time32` as second/millisecond and
+  `Time64` as microsecond/nanosecond, but `arrow-cr` will construct the malformed
+  dtypes and its conversion returns nil for them, so `Time64(ms)` read as `[nil]`
+  — a non-null value answered as null. Null cells still materialize as null.
 - `LargeList` columns read again. `Values.extract` folded `List` and `LargeList`
   into one branch that cast to `Arrow::ListArray` (the `GenericListArray(Int32)`
   alias), so a `LargeList` column raised `TypeCastError` from `df["v"].to_a`,

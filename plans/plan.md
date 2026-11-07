@@ -23,17 +23,17 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(900 examples, ~30 s warm). The table below is the only place that tracks status;
+(911 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
-**Current focus:** none — Phases 0–60 are closed and nothing is queued. The next
-unit of work is a new phase chosen from item 3 (the next probe: the `Values`
-materialization matrix).
+**Current focus:** none — Phases 0–61 are closed and nothing is queued. The next
+unit of work is a new phase chosen from item 3 (the next probe: the Arrow
+round-trip matrix).
 
 **State:** `0.2.0` is released — tagged `v0.2.0` on 2026-11-03, re-pointed the
 same day at the commit that carries Phase 26 (`is_in`,
 `read_csv(infer_rows: 0)`) because those closed two gaps a consumer was tracking
-and the tag had not left the machine. Everything since is **Phases 27–60**, on
+and the tag had not left the machine. Everything since is **Phases 27–61**, on
 `main` and unreleased: the oracles and fixes for the sort engine, `concat`,
 unique names, `fill_null`, nullability and casts, the IO round trip and option
 matrix, the expression layer over `arrow-cr`'s kernels, the `Series` verbs and
@@ -41,7 +41,8 @@ statistical aggregates, typed-frame parity, lazy parity (`top_n`,
 `with_row_index`, one-call aggregates), the join key dtypes and the coalesce
 rule, `cast(overflowing: true)`, the display work (plain, styled, `bubbles`), the
 error-context matrix, the CSV reader/inference fixes, and the `Series`/`group_by`
-matrices. The phase table below is the record; no phase is open.
+matrices, and the `Values`/`group_by` key materialization matrices. The phase
+table below is the record; no phase is open.
 
 **Dependencies verified against:** `arrow-cr` `4cea6a1` (bumped 2026-11-06 by a
 full `shards update` from `fab3c36`: 28 commits of `arrow-ord` comparison/sort
@@ -99,17 +100,18 @@ gitignored, so this line is the record of what the suite below was run against.
 
 3. **A new Prism phase starts from a probe.** One screen of calls across a
    surface the oracles do not reach has found something in most phases since 27;
-   Phases 48–60 alone turned up the join coalesce rule, the join-key dtype gap,
+   Phases 48–61 alone turned up the join coalesce rule, the join-key dtype gap,
    the display grid break, the typed-frame verb surface, a column-less `hstack`,
    the no-op `fill_null`, the invalid-date read, the three `Series` comparison
-   gaps, the `LargeList` materialization crash and the pruned `group_by` error
-   context. Each probe leaves its matrix behind (`multi_batch_spec`, `scan_spec`,
-   the display, combine, fill_null, csv_inference, series_compare, group_by_keys,
+   gaps, the `LargeList` materialization crash, the pruned `group_by` error
+   context and the silently-null malformed temporal dtype. Each probe leaves its
+   matrix behind (`multi_batch_spec`, `scan_spec`, the display, combine,
+   fill_null, csv_inference, series_compare, group_by_keys, values_matrix,
    error_context and bubbles specs), so a later change fails a spec instead of a
-   downstream query. **Next oracle: the `Values` materialization matrix** — every
-   dtype through `Series#to_a`, `DataFrame#rows`/`#row`/`#each_row` and display,
-   since the `LargeList` crash was one branch of that switch and the switch has
-   more (float16, date64, decimal32/64/256, run-end encoded) that nothing reads.
+   downstream query. **Next oracle: the Arrow round-trip matrix** — every dtype
+   through `Prism.from_arrow`/`#to_arrow`, single and chunked, checking dtype,
+   nullability and values, since materialization is now pinned but the Arrow-to-
+   Arrow path it reads from is not.
 
 4. **`0.2.1` waits for a consumer.** `0.2.0` is tagged; Phases 27–59 are
    unreleased and the changelog's `[Unreleased]` section already describes them
@@ -126,10 +128,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **900 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**902**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**904**, ~1 min); with both
-set the suite is **906**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **911 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**913**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**915**, ~1 min); with both
+set the suite is **917**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -142,8 +144,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–60 follow
-them, the last being the `group_by` key matrix (Phase 60).
+round-trip oracle and `2220ccf` the status-block record; phases 33–61 follow
+them, the last being the `Values` materialization matrix (Phase 61).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -219,6 +221,7 @@ so a new feature starts from a clean tree.
 | 58 | CSV inference matrix: value shapes, and a date shape that cannot parse reads as text | **done** |
 | 59 | `Series` comparison matrix: dtype unification, the literal fold, and nested refusal | **done** |
 | 60 | `group_by` key matrix: every dtype, chunking and null policy; plus the `LargeList` read crash | **done** |
+| 61 | `Values` materialization matrix: every dtype, slices, chunks; and malformed temporal units refused | **done** |
 
 ---
 
@@ -3885,6 +3888,60 @@ result. Two things did not:
   evaluation must validate the full schema first, or the "available:" list
   describes the working set instead of the frame. Phase 55's error-context matrix
   covers the message shape; this phase closed the one path that changed the list.
+
+### Phase 61 — the `Values` materialization matrix (done)
+
+`Prism::Values` is the one switch every read edge goes through (`Series#to_a`,
+`#each`, `#[]`, `DataFrame#rows`/`#row`/`#each_row`, display, writers), and the
+`LargeList` crash in Phase 60 was one branch of it. The probe took one array per
+dtype — every numeric width, boolean, the three string layouts, the four binary
+layouts, `Float16`, all four decimals, `Date32`/`Date64`, `Time32`/`Time64` in
+their units, `Timestamp` naive and zoned, `Duration` in all four units, the three
+intervals, `List`/`LargeList`/`FixedSizeList` and both list views, `Struct`,
+`Map`, dictionary (of a scalar and of a nested value), run-end encoded, and the
+null type — then read each one whole, one index at a time, and through a
+`slice(1, 2)`, which is the view every `head`/`filter` path hands over.
+
+The switch held: every branch materialized, slices and single indexes agreed with
+the whole-column answer (an offset bug would have shown up here), chunked
+dictionaries with **different dictionaries per chunk** decoded by value rather
+than by code, and a chunked run-end column expanded per chunk. Two value shapes
+are contracts rather than accidents and are now documented and pinned:
+
+- **`Float16` materializes as `Arrow::Float16`, not a widened float.** It is in
+  the `Value` alias, `sizeof` 2, and its bits are preserved (`Values` keeps a NaN
+  payload instead of rounding it through `Float32`).
+- **A zoned timestamp materializes as its UTC instant.** `Value` has no
+  zone-carrying time; the zone stays in the `Arrow::DataType`, so
+  `Timestamp(ms, "America/New_York")` and `Timestamp(ms, "UTC")` holding the same
+  instant produce the same `Time`.
+
+One real gap came out, the same shape as Phase 60's: **a temporal dtype whose unit
+Arrow does not define answered null for every non-null cell.** Arrow defines
+`Time32` as second/millisecond and `Time64` as microsecond/nanosecond, but
+`arrow-cr` will build the malformed dtypes, and `value_as_time` answers `nil` for
+them — so `Time64(ms)` materialized as `[nil]`, a plausible-looking wrong answer
+from a non-null value. `collect_temporal` (shared by the `extract` and
+`extract_at` paths) now raises `Prism::UnsupportedOperation` naming the dtype for
+a non-null cell and still answers `null` for a null one, matching the module's
+stated rule.
+
+**Acceptance:** `spec/prism/values_matrix_spec.cr` is the matrix: one 34-case
+table read whole, indexed and sliced; exact values per dtype family; the two
+contracts above; chunked dictionary/list/run-end columns; the malformed
+`Time64(ms)` refusal (with nulls still null); and the bounds rule (`-1`, past the
+end and null all answer `nil`). Suite: 911 examples.
+
+**Notes carried forward:**
+
+- **A nil from a conversion is a decision, not a value.** `value_as_datetime`,
+  `value_as_date` and `value_as_time` answer `nil` both for "no unit" and for
+  "unit does not apply"; downstream, a null cell and a failed conversion looked
+  identical. Every caller should ask which one it has — here by checking the null
+  bitmap first and refusing the rest.
+- **The matrix reads through a slice on purpose.** Offset handling is invisible
+  in a freshly built array and wrong offsets are silent, so the slice check is
+  the cheap property test that covers every branch without spelling every value.
 
 ## 13. Testing strategy
 
