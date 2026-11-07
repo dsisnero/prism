@@ -106,6 +106,11 @@ All notable changes to this project are documented here. This project adheres to
   cells (a zero width renders only the header), and passes `width:`/`height:`/
   `dtypes:`/`focus:` through. `examples/viewer.cr` now uses it instead of its own
   rows/columns formatter.
+- `spec/prism/roundtrip_spec.cr`, the Arrow round-trip matrix: a 35-case dtype
+  table through `from_arrow`/`to_arrow` as one batch and as two, checking schema,
+  nullability, row count, values and the zero-copy view; chunked dictionaries
+  that disagree on their dictionaries; run-end encoding through concatenation;
+  zero-row and schema-only frames; and the five schema-difference messages.
 - `spec/prism/values_matrix_spec.cr`, the `Values` materialization matrix: one
   34-case dtype table (every numeric width, boolean, the string and binary
   layouts, `Float16`, all four decimals, the temporal dtypes with zones and
@@ -235,6 +240,13 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- A batch whose schema disagrees with its frame names the first difference
+  instead of printing two identical column-name lists. `DataFrame.new` and
+  `Prism.from_batches` answered `(batch: ["v"], frame: ["v"])` for a dtype or
+  nullability mismatch — the only ways two batches disagree once the names
+  agree — and now say `column v: Int64 vs Utf8` or `column v: expected
+  non-null, got nullable`, matching `concat` (whose diff logic moved into a
+  shared `Prism::SchemaDiff` with the same wording).
 - A temporal column whose unit Arrow does not define for it raises
   `Prism::UnsupportedOperation` naming the dtype instead of materializing every
   non-null cell as null. Arrow defines `Time32` as second/millisecond and

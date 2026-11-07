@@ -13,14 +13,17 @@ module Prism
     getter batches : Array(Arrow::RecordBatch)
 
     # Raises `Prism::SchemaError` unless every batch matches `schema`.
+    #
+    # The message names the first difference (`column v: Int64 vs Utf8`,
+    # `column v: expected non-null, got nullable`); listing column names was
+    # useless when the names agreed and only the dtype or nullability did not.
     def initialize(@schema : Arrow::Schema, @batches : Array(Arrow::RecordBatch))
       @batches.each_with_index do |batch, index|
         next if batch.schema == @schema
 
+        difference = SchemaDiff.difference(@schema, batch.schema) || "schema differs"
         raise SchemaError.new(
-          "batch #{index} schema does not match the frame schema " \
-          "(batch: #{batch.schema.fields.map(&.name).to_a}, " \
-          "frame: #{@schema.fields.map(&.name).to_a})"
+          "batch #{index} schema does not match the frame schema (#{difference})"
         )
       end
     end

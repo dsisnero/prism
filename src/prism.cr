@@ -10,6 +10,7 @@ require "arrow-cr"
 require "parquet-cr"
 
 require "./prism/error"
+require "./prism/schema_diff"
 require "./prism/values"
 require "./prism/fill"
 require "./prism/series"

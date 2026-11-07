@@ -19,70 +19,18 @@ module Prism
     batches = [] of Arrow::RecordBatch
 
     list.each_with_index do |frame, index|
-      if difference = concat_dtype_difference(schema, frame.schema)
+      if difference = SchemaDiff.columns(schema, frame.schema)
         raise SchemaError.new("cannot concatenate frame #{index}: #{difference}")
       end
       next if frame.row_count == 0
 
-      if difference = concat_row_difference(schema, frame.schema)
+      if difference = SchemaDiff.rows(schema, frame.schema)
         raise SchemaError.new("cannot concatenate frame #{index}: #{difference}")
       end
       batches << frame.to_arrow
     end
 
     DataFrame.new(schema, batches.empty? ? [] of Arrow::RecordBatch : [Arrow.concat_batches(schema, batches)])
-  end
-
-  # How `actual` differs from `reference` in names or dtypes, or `nil` when it
-  # does not. This is the part every frame must satisfy, rows or not.
-  private def self.concat_dtype_difference(
-    reference : Arrow::Schema,
-    actual : Arrow::Schema,
-  ) : String?
-    expected = reference.fields.to_a
-    got = actual.fields.to_a
-
-    expected.each_with_index do |field, index|
-      other = got[index]?
-      return "missing column #{field.name.inspect}" if other.nil?
-
-      if other.name != field.name
-        return "column #{index}: expected #{field.name.inspect}, got #{other.name.inspect}"
-      end
-      if other.data_type != field.data_type
-        return "column #{field.name}: #{field.data_type} vs #{other.data_type}"
-      end
-    end
-    return "unexpected column #{got[expected.size].name.inspect}" if got.size > expected.size
-
-    nil
-  end
-
-  # How `actual` differs from `reference` beyond names and dtypes, for a frame
-  # that carries rows: nullability, then field metadata.
-  private def self.concat_row_difference(
-    reference : Arrow::Schema,
-    actual : Arrow::Schema,
-  ) : String?
-    reference.fields.to_a.zip(actual.fields.to_a).each do |(field, other)|
-      next if field.nullable? == other.nullable?
-
-      return "column #{field.name}: expected #{nullability(field)}, got #{nullability(other)}"
-    end
-
-    unless reference == actual
-      reference.fields.to_a.zip(actual.fields.to_a).each do |(field, other)|
-        next if field == other
-
-        return "column #{field.name}: field metadata differs"
-      end
-    end
-
-    nil
-  end
-
-  private def self.nullability(field : Arrow::Field) : String
-    field.nullable? ? "nullable" : "non-null"
   end
 
   class DataFrame
