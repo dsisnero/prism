@@ -21,6 +21,15 @@ directory" — that is a mount problem, not a code problem. Check with:
 ls -d "$(git rev-parse --show-toplevel)" 2>/dev/null || echo "volume not mounted"
 ```
 
+If the disk is attached but not mounted (it happened on 2026-11-07), mount it
+rather than recreating anything — the identifier is the *slice*, and it can
+change:
+
+```bash
+diskutil list                       # find the "extreme_ssd" slice, e.g. disk4s1
+diskutil mount disk4s1
+```
+
 ## 3. Confirm the working tree
 
 ```bash

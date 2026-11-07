@@ -106,7 +106,7 @@ All notable changes to this project are documented here. This project adheres to
   cells (a zero width renders only the header), and passes `width:`/`height:`/
   `dtypes:`/`focus:` through. `examples/viewer.cr` now uses it instead of its own
   rows/columns formatter.
-- `spec/prism/plan_matrix_spec.cr`, the lazy plan matrix: a 33-row lazy/eager
+- `spec/prism/plan_matrix_spec.cr`, the lazy plan matrix: a 32-row lazy/eager
   parity table (schema and rows for every verb, both kinds of `select`, three
   `sort_by` shapes, both `distinct` shapes, three `fill_null` shapes, four
   `group_by` aggregations, `join`, and chained queries); the plan schema against

@@ -20,7 +20,7 @@ implicit.
 
 ## Where we are
 
-*Updated 2026-11-06.*
+*Updated 2026-11-07.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
 (925 examples, ~30 s warm). The table below is the only place that tracks status;
@@ -39,10 +39,10 @@ matrix, the expression layer over `arrow-cr`'s kernels, the `Series` verbs and
 statistical aggregates, typed-frame parity, lazy parity (`top_n`,
 `with_row_index`, one-call aggregates), the join key dtypes and the coalesce
 rule, `cast(overflowing: true)`, the display work (plain, styled, `bubbles`), the
-error-context matrix, the CSV reader/inference fixes, and the `Series`/`group_by`
-matrices, the `Values`/`group_by` key materialization matrices, the Arrow round
-trip, and the lazy plan matrix. The phase table below is the record; no phase is
-open.
+error-context matrix, the CSV reader/inference fixes, the `Series` comparison and
+`group_by` key matrices, the `Values` materialization and Arrow round-trip
+matrices, and the lazy plan matrix. The phase table below is the record; no phase
+is open.
 
 **Dependencies verified against:** `arrow-cr` `4cea6a1` (bumped 2026-11-06 by a
 full `shards update` from `fab3c36`: 28 commits of `arrow-ord` comparison/sort
@@ -100,7 +100,7 @@ gitignored, so this line is the record of what the suite below was run against.
 
 3. **A new Prism phase starts from a probe.** One screen of calls across a
    surface the oracles do not reach has found something in most phases since 27;
-   Phases 48–62 alone turned up the join coalesce rule, the join-key dtype gap,
+   Phases 48–63 alone turned up the join coalesce rule, the join-key dtype gap,
    the display grid break, the typed-frame verb surface, a column-less `hstack`,
    the no-op `fill_null`, the invalid-date read, the three `Series` comparison
    gaps, the `LargeList` materialization crash, the pruned `group_by` error
@@ -115,11 +115,12 @@ gitignored, so this line is the record of what the suite below was run against.
    strings, temporal, nested), since the planner trusts `dtype` and the
    expression specs only spot-check the agreement the plan calls a property.
 
-4. **`0.2.1` waits for a consumer.** `0.2.0` is tagged; Phases 27–59 are
+4. **`0.2.1` waits for a consumer.** `0.2.0` is tagged; Phases 27–63 are
    unreleased and the changelog's `[Unreleased]` section already describes them
    (`Series` verbs and aggregates, typed-frame and lazy parity,
-   `cast(overflowing:)`, `bubbles`, the IO/display/compare fixes). The tag goes
-   on when a consumer needs one, not on a schedule; before tagging, run
+   `cast(overflowing:)`, `bubbles`, the IO/display/compare fixes, the schema-diff
+   message, the `LargeList` read fix and the scan-window composition). The tag
+   goes on when a consumer needs one, not on a schedule; before tagging, run
    `PRISM_COMPILE_SPECS=1 PRISM_EXAMPLE_SPECS=1 make test` and refresh
    [docs/benchmarks.md](../docs/benchmarks.md) if the numbers moved.
 
@@ -4028,7 +4029,7 @@ was wrong, and it was wrong silently. `Plan::Slice` now owns that composition
 composes with the window it already carries. The docs' "nested limits compose"
 claim now covers the scan, which is where it was not true.
 
-**Acceptance:** `spec/prism/plan_matrix_spec.cr` is the matrix above: a 33-row
+**Acceptance:** `spec/prism/plan_matrix_spec.cr` is the matrix above: a 32-row
 lazy/eager parity table, the plan-schema check, the pushdown and folding shapes,
 the optimized/unoptimized pair, the scan-window composition, and ten pairs of
 windows (`slice`/`head`/`tail`/`with_row_index`/`sort`/`group_by`/`distinct`/
