@@ -215,6 +215,9 @@ describe Prism::Typed do
         b: Arrow::Float64Array.from_values([2.0]),
       }))
       numbers.cast(Arrow::DataType.float64).dtypes["a"].should eq(Arrow::DataType.float64)
+      # The cast modes pass through the typed view like the frame's.
+      numbers.cast(Arrow::DataType.int8, overflowing: true).dtypes["a"].should eq(Arrow::DataType.int8)
+      numbers.cast({"a" => Arrow::DataType.int8}, strict: false).dtypes["a"].should eq(Arrow::DataType.int8)
 
       extended = typed.with_columns(bonus: UserSchema.salary * lit(0.1))
       typeof(extended).to_s.should eq("Prism::DataFrame")

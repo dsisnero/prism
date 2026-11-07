@@ -139,6 +139,30 @@ module Prism
       unify_pair(column, literal)
     end
 
+    # Whether `overflowing: true` (Polars' `wrap_numerical`) has a wrapping rule
+    # for this pair.
+    #
+    # The kernel covers the primitive numeric widths only: integers wrap
+    # two's-complement, floats truncate/saturate, and the nulls are preserved.
+    # Everything else — text, temporals, decimals — follows `strict`, so the flag
+    # never swallows a parse failure.
+    def overflowable?(from : Arrow::DataType, to : Arrow::DataType) : Bool
+      return false if from == to
+
+      (from.integer? || from.floating?) && (to.integer? || to.floating?)
+    end
+
+    # Casts with the wrapping rule; only call it for an `overflowable?` pair.
+    def cast_overflowing(datum : Datum, target : Arrow::DataType) : Datum
+      case value = datum
+      when Arrow::ArrayBase
+        Arrow.cast_overflowing(value, target)
+      else
+        array = value.array.as(Arrow::ArrayBase)
+        Arrow::Scalar(Arrow::ArrayBase).new(Arrow.cast_overflowing(array, target))
+      end
+    end
+
     # Whether `fill_null` may put `literal` into `column` without changing the
     # column's dtype or losing information.
     #

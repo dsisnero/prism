@@ -68,7 +68,7 @@ that is only Polars'.
 | Fill nulls | `pl.col("x").fill_null(0)` | `col("x").fill_null(0)` (or the `df.fill_null(0)` verb) |
 | Fill by direction | `pl.col("x").fill_null(strategy="forward")` | `series.fill_null(strategy: :forward)`, `df.fill_null(strategy: :forward)` (no `Expr` form — see below) |
 | Null mask | `pl.col("x").is_null()` | `col("x").is_null` |
-| Cast | `pl.col("x").cast(pl.Int64)` | `col("x").cast(Arrow::DataType.int64)` (strict by default; `strict: false` nulls instead of raising) |
+| Cast | `pl.col("x").cast(pl.Int64)` | `col("x").cast(Arrow::DataType.int64)` (strict by default; `strict: false` nulls instead of raising; `overflowing: true` wraps like `wrap_numerical`) |
 | Negate | `~expr` / `.not()` | `.not` (Crystal's `!` cannot be overloaded) |
 
 ## Differences that bite

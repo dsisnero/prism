@@ -189,8 +189,19 @@ module Prism
     # `Int8`). The column is then nullable even when every value in this chunk
     # happens to fit, because nullability describes what the expression can
     # produce (`Prism::Cast#nullable?`).
-    def cast(target : Arrow::DataType, *, strict : Bool = true) : Expr
-      Cast.new(self, target, strict)
+    #
+    # `overflowing: true` is Polars' `wrap_numerical`: a **numeric** value that
+    # does not fit wraps (integers, two's complement) or truncates and saturates
+    # (floats) instead of raising or nulling, and the column stays as nullable as
+    # its operand because wrapping invents no nulls. Pairs without a wrapping
+    # rule follow `strict`, so the flag never swallows a parse failure.
+    def cast(
+      target : Arrow::DataType,
+      *,
+      strict : Bool = true,
+      overflowing : Bool = false,
+    ) : Expr
+      Cast.new(self, target, strict, overflowing)
     end
 
     # --- strings ---------------------------------------------------------

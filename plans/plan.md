@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(819 examples, ~30 s warm). The table below is the only place that tracks status;
+(830 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -62,16 +62,19 @@ tightened `group_by` nullability (keys and aggregates, through one
 Parquet scan oracle, the Phase 47 lazy one-call aggregates over one shared rule,
 the Phase 48 join-coalesce fix, the Phase 49 IO option matrix (and the
 empty-frame CSV header), the Phase 50 join key dtype matrix (lossless numeric
-key widening), the Phase 51 display matrix, and the Phase 52 `bubbles` table
-adapter. Phases 0–52 are closed apart from the cosmetic local folder rename.
+key widening), the Phase 51 display matrix, the Phase 52 `bubbles` table
+adapter, and the Phase 53 `cast(overflowing: true)` — Polars' `wrap_numerical` —
+on all four surfaces. Phases 0–53 are closed apart from the cosmetic local folder
+rename.
 
 **Dependencies verified against:** `arrow-cr` `4cea6a1` (bumped 2026-11-06 by a
 full `shards update` from `fab3c36`: 28 commits of `arrow-ord` comparison/sort
 reconciliation (batches 44–49, the families Prism's `SortEngine` and row keys
-lean on), `arrow-arith` parity, and **extension chunk 7: `Arrow.cast_overflowing`**
-— Polars' `CastOptions::Overflowing` as a kernel, which unblocks the last queued
-item below). The semantics Prism relies on are unchanged and the suite is green
-against the new pin: integer division still raises on a zero divisor, a safe cast
+lean on), `arrow-arith` parity, and **extension chunk 7:
+`Arrow.cast_overflowing`** — Polars' `CastOptions::Overflowing` as a kernel,
+which Phase 53 exposes). The semantics Prism relies on are unchanged and the
+suite is green against the new pin: integer division still raises on a zero
+divisor, a safe cast
 still nulls an unfit value (so `Coerce.cast_exact` still raises), `Arrow.rank`
 agrees with `can_rank?` for every decimal width, and the bounded sort, the
 `can_sort_to_indices?` guard (Phase 23) and the `is_in` hash probe (`arrow-cr.3`)
@@ -81,19 +84,13 @@ what the suite below was run against.
 
 **Next up, in order** (each is one atomic commit):
 
-1. **Queued** — nothing kernel-backed is left from the `ca106f2` bump, and
-   `fab3c36` closed the last two reports: `arrow-cr.done.4` (the CSV reader now
-   beats the stdlib path it used to lose to, 0.62–0.66x, re-provable with
-   `bench/csv_compare.cr`) and `arrow-cr.done.5` (`can_rank?` and `rank` agree on
-   all four decimal widths, so `col("x").rank` takes decimals — Phase 41). Every
-   report is now a `.done` file keeping its reproducer (`arrow-cr.done.1–5`,
-   `parquet-cr.done.2`). What is left:
-   - **`CastOptions::Overflowing`** (§17): the third cast mode (wrapping) is the
-     only one Polars has that Prism does not, and it is **unblocked**: `arrow-cr`
-     `4cea6a1` added `Arrow.cast_overflowing(array, to_type)` (numeric types;
-     two's-complement wrap, Polars' float saturation rules). The phase is to
-     expose it as `cast(overflowing: true)` on `DataFrame`, `LazyFrame`,
-     `Series` and `Expr`, matching Polars' `wrap_numerical`.
+1. **Queued** — nothing. Every `shard_issues` report is a `.done` file keeping
+   its reproducer (`arrow-cr.done.1–5`, `parquet-cr.done.2`), the CSV reader and
+   the rank/`can_rank?` agreement are fixed upstream, and the one kernel-backed
+   item left on this list — `CastOptions::Overflowing` — landed in Phase 53 once
+   `arrow-cr` shipped `Arrow.cast_overflowing`. The only cast corner still open
+   is recorded in §17 (a decimal-to-integer wrap, which the kernel does not
+   cover yet).
 2. **Upstream, in this order** (each is a report or a bumped dependency, not a
    Prism phase). `ca106f2` closed the string-case/trim and statistics parts of this
    list and `fab3c36` closed the last two filed reports; what remains is:
@@ -155,10 +152,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **819 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**821**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**823**, ~1 min); with both
-set the suite is **825**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **830 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**832**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**834**, ~1 min); with both
+set the suite is **836**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -171,8 +168,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–52 follow
-them, the last being the `bubbles` table adapter (Phase 52).
+round-trip oracle and `2220ccf` the status-block record; phases 33–53 follow
+them, the last being `cast(overflowing: true)` (Phase 53).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -240,6 +237,7 @@ so a new feature starts from a clean tree.
 | 50 | Join keys match through a lossless numeric common dtype; the key dtype matrix | **done** |
 | 51 | Display matrix: cells escape control characters, containers truncate, odd limits favour the head | **done** |
 | 52 | `require "prism/bubbles"`: `DataFrame#to_bubbles_table`, and the viewer uses it | **done** |
+| 53 | `cast(overflowing: true)`: Polars' `wrap_numerical` on all four surfaces | **done** |
 
 ---
 
@@ -2386,8 +2384,8 @@ examples (586 with the compile and example specs).
   counting added nulls is Polars' rule, not an invention; Prism adds the sample
   values for the same reason. `CastOptions::NonStrict` (`strict=False`) is the
   nulling opt-out and is exposed as `strict: false` (Phase 35);
-  `CastOptions::Overflowing` (`wrap_numerical`) wraps overflow instead and is
-  still not exposed (§17).
+  `CastOptions::Overflowing` (`wrap_numerical`) wraps numeric overflow instead and
+  is exposed as `overflowing: true` (Phase 53).
 - Polars does **not** track per-column nullability: `Field` is a name plus a
   `DataType`, and nulls live in the `ChunkedArray` validity bitmap, so
   `fill_null` cannot "drop a flag" there. `Expr#nullable?` is therefore a Prism
@@ -2673,7 +2671,8 @@ examples (621 with the compile and example specs).
 **Verified against upstream (DeepWiki):** Polars' `strict=False` maps to
 `CastOptions::NonStrict`, which replaces an unrepresentable value with null;
 `CastOptions::Overflowing` (`wrap_numerical`) is the third mode and wraps instead.
-Prism exposes strict and non-strict; wrapping stays deferred (§17).
+All three are exposed now (Phase 35 and Phase 53), with wrapping limited to the
+numeric pairs the kernel covers.
 
 **Notes carried forward:**
 
@@ -3570,6 +3569,48 @@ examples.
   terminal columns are what a styled widget must do. Both measure, neither
   converts, and the docs say which is which.
 
+### Phase 53 — `cast(overflowing: true)` (done)
+
+The last queued cast mode, unblocked by `arrow-cr` `4cea6a1`'s
+`Arrow.cast_overflowing`. Polars' `CastOptions::Overflowing` (`wrap_numerical`)
+is not "the opposite of strict" — it is a second, independent flag: numeric
+overflow **wraps** (integers, two's complement) or truncates and saturates
+(floats) instead of failing, while every non-numeric conversion still follows
+`strict`. The phase keeps that split:
+
+- `overflowable?(from, to)` is true for the pairs the kernel covers — primitive
+  numeric widths, differing dtypes. Decimals are excluded (the kernel refuses
+  them, and `arrow-cr` records decimal-to-integer wrapping as a follow-up), so a
+  decimal pair follows `strict`.
+- All four surfaces take `overflowing:`: `Expr#cast`, `Series#cast`,
+  `DataFrame#cast` (both forms) and `LazyFrame#cast` (both forms), plus the typed
+  frame pass-through. A numeric pair goes to `Arrow.cast_overflowing`; anything
+  else goes to the existing strict/non-strict path.
+- **Nullability tightens for a wrapping pair.** A wrap has no failure mode, so it
+  invents no nulls: `Cast#nullable?` reports the operand's flag for an
+  overflowable pair even under `strict: false` (where the nulling mode would
+  otherwise widen the field), and a non-overflowable pair keeps the old rule.
+- The node identity carries the flag (`cast(...,overflowing)`), so CSE cannot
+  merge a wrapping cast with a strict or a nulling one.
+
+**Acceptance:** `spec/prism/cast_strict_spec.cr` gains the overflow matrix —
+`Int64 300 -> Int8 44`, `-1 -> UInt64::MAX`, `Float64 -> Float32` (rounding),
+`Float64 -> UInt8` (truncation, saturation, NaN -> 0), the null/flag cases, a
+string pair still raising under strict and nulling under `strict: false`, the
+expression and the plan agreeing with the eager verb, `Series`, both lazy forms,
+the three-way CSE identity, and the `strict: false` + numeric nullability
+tightening. The typed-frame view passes both modes through. Suite: 830 examples.
+
+**Notes carried forward:**
+
+- **`overflowing` is not a third strictness.** Modeling it as one of three modes
+  would have lost the combination Polars allows (`strict: false` +
+  `wrap_numerical`), where numbers wrap and parse failures null. The flags stay
+  independent; only the nullability rule reads both.
+- **A kernel's scope is a fallback policy.** Given a numeric-only kernel, the
+  right answer for the other pairs is not an error but the existing rule, which
+  is why `overflowable?` exists rather than a rescue around the call.
+
 ## 13. Testing strategy
 
 - Spec layout mirrors `src/prism/`. See
@@ -4258,6 +4299,7 @@ forgotten; if an item becomes urgent, it moves up rather than disappearing.
 | Floats nested inside list/struct/map key columns are still `totalOrder` | reaching a float child means rebuilding the parent layout; nested key columns are rare and the limit is documented in `Prism::RowKeys` | 17 (done) |
 | Crystal's stdlib `CSV` as the lexer for `read_csv` | measured (Phase 32): stdlib lex + builders was 1.4–2.2x faster than `arrow-cr`'s reader on 1e6×4, and writes no faster, but the typed half is arrow-cast's parsers (dates, times, timestamps, durations, intervals, decimals) and `CSV.parse` materialises every cell where `arrow-cr` streams batches. `batch_size` was ruled out as the cause. Filed as `shard_issues/arrow-cr.done.4.md` and fixed upstream in `fab3c36`; the reader is now 0.62–0.66x of the stdlib path, so a second reader inside Prism stays declined | closed |
 | Polars' `extra_columns='ignore'` / `missing_columns='insert'` for `read_csv(schema:)` | both silently accept a schema that does not match the file (ignore a column, or invent one full of nulls). Prism raises instead; a caller who wants either behaviour has not appeared | when a caller hits it |
+| `overflowing: true` on a decimal-to-integer pair | the kernel covers the primitive numeric widths; `arrow-cr` records `DecimalToIntegerMixin::ToInteger` wrapping as a follow-up, so a decimal pair follows `strict` | when the kernel gains the decimal arm |
 | Integer division by zero raises instead of yielding null | Polars' `floordiv`/`mod` return null; `arrow-cr`'s checked kernels raise `Arrow::ArrowError: Divide by zero error`, and `Binary#nullable?` relies on that to claim a non-null operand pair gives a non-null result. Aligning would mean an upstream kernel change (or a Prism-level null-on-zero), not a local patch | if a caller wants Polars' null, or if `arrow-cr` changes it |
 | A millisecond duration materializes 1000x too small | `arrow-cr`'s `as_duration_with_data_type` scales `.millisecond?` like `.microsecond?` (`shard_issues/arrow-cr.6.md`). Prism scales the value itself in `Values.duration_value` rather than patching `lib/`; the four units are pinned by `spec/prism/values_spec.cr` | when `arrow-cr` fixes it (delegate back to `value_as_duration`) |
 | `group_by` key and aggregate fields stay nullable even when the operand cannot be null | closed in Phase 45: `Agg#nullable?` and `GroupBy#result_schema` use the same expression rule, and `null_keys: :drop` makes a key non-null | 45 (done) |

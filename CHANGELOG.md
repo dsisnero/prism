@@ -88,6 +88,15 @@ All notable changes to this project are documented here. This project adheres to
   `with_row_index` is a plan node (`Plan::WithRowIndex`) because a row's number
   depends on the rows before it — filters and windows are never moved across it,
   and projection pruning still reaches the scan.
+- `cast(overflowing: true)`, Polars' `wrap_numerical`: a numeric value that does
+  not fit **wraps** (integers, two's complement) or truncates and saturates
+  (floats, with NaN to zero) instead of raising or becoming null, on `DataFrame`,
+  `LazyFrame`, `Series`, the `cast` expression and typed frames. It is a second
+  flag, not a third strictness: every non-numeric pair still follows `strict`, so
+  `overflowing: true, strict: false` wraps numbers and nulls parse failures. A
+  wrapping pair adds no nulls, so its field keeps the operand's nullability even
+  under `strict: false`, and the node's identity carries the flag so CSE cannot
+  merge it with the other modes.
 - `require "prism/bubbles"` adds `DataFrame#to_bubbles_table` and
   `Prism::BubblesTable.build`: an interactive `Bubbles::Table` model over a frame,
   opt-in like `prism/lipgloss`. It feeds the widget the same `Display.grid` cells

@@ -487,14 +487,22 @@ module Prism
     getter operand : Expr
     getter target : Arrow::DataType
     getter? strict : Bool
+    getter? overflowing : Bool
 
-    def initialize(@operand : Expr, @target : Arrow::DataType, @strict : Bool = true)
+    def initialize(
+      @operand : Expr,
+      @target : Arrow::DataType,
+      @strict : Bool = true,
+      @overflowing : Bool = false,
+    )
     end
 
     def key : String
-      # Strictness changes what the node can produce, so it has to be part of
-      # the identity: CSE must not merge a strict cast with a nulling one.
+      # Strictness and the wrapping rule change what the node can produce, so
+      # both have to be part of the identity: CSE must not merge a strict cast
+      # with a nulling one, or either with a wrapping one.
       suffix = @strict ? "" : ",non_strict"
+      suffix += ",overflowing" if @overflowing
       "cast(#{@operand.key},#{@target}#{suffix})"
     end
 
@@ -515,18 +523,26 @@ module Prism
     # raises rather than turn a value that does not fit into a null — so the
     # operand's flag is the result's flag. A non-strict cast cannot make that
     # claim: it is exactly the mode that invents nulls (Polars' `strict=False`),
-    # so its column is nullable whatever the operand is.
+    # so its column is nullable whatever the operand is — unless the pair is
+    # numeric and `overflowing` applies, because wrapping has no failure mode and
+    # therefore nulls nothing.
     def nullable?(schema : Arrow::Schema) : Bool
+      if @overflowing && Coerce.overflowable?(@operand.dtype(schema), @target)
+        return @operand.nullable?(schema)
+      end
       return true unless @strict
 
       @operand.nullable?(schema)
     end
 
     def eval(ctx : EvalContext) : Datum
-      if @strict
-        Coerce.cast_exact(ctx.evaluate(@operand), @target, cast_subject(@operand))
+      datum = ctx.evaluate(@operand)
+      if @overflowing && Coerce.overflowable?(ctx.types.dtype(@operand), @target)
+        Coerce.cast_overflowing(datum, @target)
+      elsif @strict
+        Coerce.cast_exact(datum, @target, cast_subject(@operand))
       else
-        Coerce.cast(ctx.evaluate(@operand), @target)
+        Coerce.cast(datum, @target)
       end
     end
 

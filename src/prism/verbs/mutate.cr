@@ -121,12 +121,17 @@ module Prism
     end
 
     # Casts every column.
-    def cast(target : Arrow::DataType, *, strict : Bool = true) : DataFrame
+    def cast(
+      target : Arrow::DataType,
+      *,
+      strict : Bool = true,
+      overflowing : Bool = false,
+    ) : DataFrame
       rename_targets = column_names.each_with_object({} of String => Arrow::DataType) do |name, memo|
         memo[name] = target
       end
 
-      cast(rename_targets, strict: strict)
+      cast(rename_targets, strict: strict, overflowing: overflowing)
     end
 
     # Casts the named columns, leaving the rest untouched.
@@ -141,10 +146,16 @@ module Prism
     # null, and the column is declared nullable because the cast can now produce
     # nulls. It is the escape hatch for cleaning a dirty column, and it is
     # deliberately not the default.
+    #
+    # `overflowing: true` is Polars' `wrap_numerical`: a numeric value that does
+    # not fit wraps (integers) or truncates and saturates (floats) instead of
+    # raising or nulling, and adds no nulls — so the field keeps the source
+    # column's nullability. A pair without a wrapping rule follows `strict`.
     def cast(
       targets : Hash(String | Symbol, Arrow::DataType),
       *,
       strict : Bool = true,
+      overflowing : Bool = false,
     ) : DataFrame
       targets.each_key { |key| require_column!(key.to_s) }
 
@@ -153,7 +164,7 @@ module Prism
         next field unless target
         next field if field.data_type == target
 
-        expr = Cast.new(Prism.col(field.name), target, strict)
+        expr = Cast.new(Prism.col(field.name), target, strict, overflowing)
         Prism.output_field(expr, field.name, @schema)
       end
       schema = Arrow::Schema.new(fields)
@@ -164,7 +175,9 @@ module Prism
           target = targets[name]?
           next column unless target && target != column.data_type
 
-          casted = if strict
+          casted = if overflowing && Coerce.overflowable?(column.data_type, target)
+                     Arrow.cast_overflowing(column, target)
+                   elsif strict
                      Coerce.cast_exact(column, target, "column #{name.inspect}")
                    else
                      Coerce.cast(column, target)

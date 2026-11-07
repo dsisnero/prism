@@ -135,26 +135,37 @@ module Prism
     end
 
     # Casts every column.
-    def cast(target : Arrow::DataType, *, strict : Bool = true) : LazyFrame
+    def cast(
+      target : Arrow::DataType,
+      *,
+      strict : Bool = true,
+      overflowing : Bool = false,
+    ) : LazyFrame
       rename_targets = {} of String => Arrow::DataType
       columns.each { |name| rename_targets[name] = target }
 
-      cast(rename_targets, strict: strict)
+      cast(rename_targets, strict: strict, overflowing: overflowing)
     end
 
     # Casts the named columns. `strict: false` nulls a value that does not fit
     # instead of raising (Polars' `strict=False`), which also makes the column
-    # nullable — see `Prism::Cast#nullable?`.
+    # nullable — see `Prism::Cast#nullable?`. `overflowing: true` is Polars'
+    # `wrap_numerical`: a numeric value that does not fit wraps instead, adding no
+    # nulls; pairs without a wrapping rule follow `strict`.
     def cast(
       targets : Hash(String | Symbol, Arrow::DataType),
       *,
       strict : Bool = true,
+      overflowing : Bool = false,
     ) : LazyFrame
       targets.reduce(self) do |frame, (name, target)|
         column = name.to_s
         raise ColumnNotFound.new(column, columns) unless columns.includes?(column)
 
-        frame.with_column(column, Prism.col(column).cast(target, strict: strict))
+        frame.with_column(
+          column,
+          Prism.col(column).cast(target, strict: strict, overflowing: overflowing),
+        )
       end
     end
 

@@ -231,11 +231,23 @@ module Prism
     # `strict: false` is Polars' `strict=False`: such a value becomes null. A
     # `Series` carries no nullability flag, so unlike the frame and expression
     # forms there is nothing to widen — the nulls simply appear.
-    def cast(target : Arrow::DataType, *, strict : Bool = true) : Series
+    #
+    # `overflowing: true` is Polars' `wrap_numerical`: a numeric value that does
+    # not fit wraps (integers) or truncates/saturates (floats) instead of raising
+    # or nulling, and never adds a null. A non-numeric pair follows `strict`.
+    def cast(
+      target : Arrow::DataType,
+      *,
+      strict : Bool = true,
+      overflowing : Bool = false,
+    ) : Series
       return self if target == @dtype
 
+      wrap = overflowing && Coerce.overflowable?(@dtype, target)
       chunks = @chunks.map do |chunk|
-        casted = if strict
+        casted = if wrap
+                   Arrow.cast_overflowing(chunk, target)
+                 elsif strict
                    Coerce.cast_exact(chunk, target, "series #{@name.inspect}")
                  else
                    Coerce.cast(chunk, target)

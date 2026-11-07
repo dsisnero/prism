@@ -227,16 +227,22 @@ module Prism
       frame.rename(pairs)
     end
 
-    def cast(target : ::Arrow::DataType, *, strict : Bool = true) : ::Prism::DataFrame
-      frame.cast(target, strict: strict)
+    def cast(
+      target : ::Arrow::DataType,
+      *,
+      strict : Bool = true,
+      overflowing : Bool = false,
+    ) : ::Prism::DataFrame
+      frame.cast(target, strict: strict, overflowing: overflowing)
     end
 
     def cast(
       targets : Hash(String | Symbol, ::Arrow::DataType),
       *,
       strict : Bool = true,
+      overflowing : Bool = false,
     ) : ::Prism::DataFrame
-      frame.cast(targets, strict: strict)
+      frame.cast(targets, strict: strict, overflowing: overflowing)
     end
 
     def with_columns(**named) : ::Prism::DataFrame
