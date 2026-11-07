@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(837 examples, ~30 s warm). The table below is the only place that tracks status;
+(844 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -64,8 +64,9 @@ the Phase 48 join-coalesce fix, the Phase 49 IO option matrix (and the
 empty-frame CSV header), the Phase 50 join key dtype matrix (lossless numeric
 key widening), the Phase 51 display matrix, the Phase 52 `bubbles` table
 adapter, the Phase 53 `cast(overflowing: true)` — Polars' `wrap_numerical` — on
-all four surfaces, and the Phase 54 styled-renderer matrix. Phases 0–54 are
-closed apart from the cosmetic local folder rename.
+all four surfaces, the Phase 54 styled-renderer matrix, and the Phase 55
+error-context matrix. Phases 0–55 are closed apart from the cosmetic local folder
+rename.
 
 **Dependencies verified against:** `arrow-cr` `4cea6a1` (bumped 2026-11-06 by a
 full `shards update` from `fab3c36`: 28 commits of `arrow-ord` comparison/sort
@@ -152,10 +153,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **837 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**839**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**841**, ~1 min); with both
-set the suite is **843**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **844 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**846**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**848**, ~1 min); with both
+set the suite is **850**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -168,8 +169,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–54 follow
-them, the last being the styled-renderer matrix (Phase 54).
+round-trip oracle and `2220ccf` the status-block record; phases 33–55 follow
+them, the last being the error-context matrix (Phase 55).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -239,6 +240,7 @@ so a new feature starts from a clean tree.
 | 52 | `require "prism/bubbles"`: `DataFrame#to_bubbles_table`, and the viewer uses it | **done** |
 | 53 | `cast(overflowing: true)`: Polars' `wrap_numerical` on all four surfaces | **done** |
 | 54 | Styled-renderer matrix: every border, wide cells, the labelled fallback, no empty box | **done** |
+| 55 | Error-context matrix: every failure path names the column, mask or expression | **done** |
 
 ---
 
@@ -3643,6 +3645,53 @@ seven cases; the suite is 837 examples.
 - **An empty table is not an empty frame.** A header-only frame is a box with two
   rows, which is right; a no-column frame has nothing to draw, which is a
   different question and now gets a different answer.
+
+### Phase 55 — the error-context matrix (done)
+
+Principle 6 ("fail with context") was prose. The probe called every public
+failure path and read the message: missing columns across the eager and lazy
+verbs, duplicate names, dtype mismatches, schema mismatches, invalid
+aggregations, missing aliases, unsupported writes, masks with the wrong length
+and typed-frame mismatches. Most were already good (a `ColumnNotFound` lists the
+available columns; a lossy cast names the column, the count and a sample). Seven
+were not:
+
+- **`filter(expr)` with a non-boolean predicate** reported
+  `expected a boolean expression, got Int64` — no column, on both the eager verb
+  and (at `collect`) the lazy one. Both now validate the predicate when they see
+  it, naming it: `filter expects a boolean predicate; column "v" is Int64`.
+- **`if_else`'s condition** said only `got Int64`; it names the condition now.
+- **Lazy `select` and `group_by(...).aggregate`** deferred a missing column to
+  `collect`. Both infer their output fields at plan time now, which matches the
+  plan-time checks `drop`/`rename`/`cast`/`fill_null` already had.
+- **`Series#is_in` with a set that does not unify** reported both dtypes but not
+  the series; the membership error is now prefixed with the series name.
+- **`remove(mask)` with the wrong length** named the internal `mask_removed`
+  copy; it names the caller's mask.
+- **A grouped aggregate on the wrong dtype** said `"aggregate" is Utf8`: the
+  internal `Series` was literally named "aggregate". It is named after the
+  operand now, so `sum requires a numeric column; "s" is Utf8`.
+
+Two helpers keep the two message shapes consistent: `Expr#error_subject`
+(`column "v"`, or the canonical key for a computed expression) and
+`Expr#error_name` (the bare name, for a message that already says "column"). The
+cast and kernel nodes that had private copies use them too.
+
+**Acceptance:** `spec/prism/error_context_spec.cr` is the matrix — sixteen
+missing-column actions, four duplicate/reserved-name cases, the dtype cases
+above plus the series ones, both mask lengths, the aggregation, schema and
+writer errors, and a typed-field mismatch — each asserting the offending name is
+in the message. Suite: 844 examples.
+
+**Notes carried forward:**
+
+- **A per-batch helper cannot name the expression.** `Datums.boolean_array` sees
+  a dtype; the verb that took the expression is the only place that can say
+  "column v". The fix belongs at the entry point, and the helper stays a
+  backstop.
+- **An internal wrapper inherits nothing.** Two of the seven came from a copy
+  being given a synthetic name (`aggregate`, `mask_removed`); when a verb wraps
+  a value it must carry the original's name into the error.
 
 ## 13. Testing strategy
 

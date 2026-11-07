@@ -195,8 +195,13 @@ module Prism
 
     # ameba:disable Naming/PredicateName
     def is_in(values : Arrow::ArrayBase, *, nulls_equal : Bool = false) : Series
-      # Validate up front: an empty series has no chunk to fail on.
-      Membership.target(@dtype, values.data_type)
+      # Validate up front: an empty series has no chunk to fail on, and the
+      # membership rule speaks in dtypes where the caller has a column name.
+      begin
+        Membership.target(@dtype, values.data_type)
+      rescue error : DtypeError
+        raise DtypeError.new("#{@name.inspect}: #{error.message}")
+      end
       chunks = @chunks.map do |chunk|
         Membership.matches(chunk, values, nulls_equal).as(Arrow::ArrayBase)
       end

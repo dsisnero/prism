@@ -78,7 +78,7 @@ module Prism
     # `column "x"` for a bare column, the canonical key otherwise, so the error
     # names what the user wrote.
     private def subject(operand : Expr) : String
-      operand.is_a?(Col) ? "column #{operand.name.inspect}" : operand.key
+      operand.error_subject
     end
   end
 

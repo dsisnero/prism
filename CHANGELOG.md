@@ -106,6 +106,10 @@ All notable changes to this project are documented here. This project adheres to
   cells (a zero width renders only the header), and passes `width:`/`height:`/
   `dtypes:`/`focus:` through. `examples/viewer.cr` now uses it instead of its own
   rows/columns formatter.
+- `spec/prism/error_context_spec.cr`, the error-context matrix: sixteen
+  missing-column paths, duplicate/reserved names, dtype errors (including the
+  ones fixed above), mask lengths, aggregation/schema/writer errors and a typed
+  field mismatch, each asserting the offending name is in the message.
 - `spec/prism/styled_spec.cr` gained the styled renderer's matrix: every border
   (one display width per box line), wide-cell alignment, an escaped control
   character, the shared window and truncation, the 16-vs-17 header fallback, a
@@ -197,6 +201,13 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- error messages name what failed on the paths that did not: `filter(expr)` with a
+  non-boolean predicate (eager and lazy, now validated at call/plan time) names
+  the column, `if_else`'s condition names itself, lazy `select` and
+  `group_by(...).aggregate` report a missing column at plan time instead of at
+  `collect`, `Series#is_in` prefixes a membership dtype error with the series,
+  `remove(mask)` names the caller's mask rather than an internal copy, and a
+  grouped aggregate names its column instead of `"aggregate"`.
 - `to_styled` renders a frame with no columns as its shape line alone, matching
   `to_s`, instead of drawing an empty 2x2 box under it.
 - `DataFrame#to_s` escapes control characters in cells and column names, so a

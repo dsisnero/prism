@@ -14,6 +14,8 @@ module Prism
     #
     # Maps over chunks, so a filter never consolidates the frame.
     def filter(expr : Expr) : DataFrame
+      require_predicate!(expr)
+
       case constant_predicate(expr)
       when true  then return self
       when false then return empty_rows
@@ -32,6 +34,17 @@ module Prism
       end
 
       DataFrame.new(@schema, filtered)
+    end
+
+    # A predicate has to be boolean, and the error says which expression was not:
+    # the per-batch `Datums.boolean_array` can only report a dtype.
+    private def require_predicate!(expr : Expr) : Nil
+      dtype = expr.dtype(@schema)
+      return if dtype.kind.boolean?
+
+      raise DtypeError.new(
+        "filter expects a boolean predicate; #{expr.error_subject} is #{dtype}"
+      )
     end
 
     # Keeps rows where the boolean series `mask` is true.
@@ -95,6 +108,11 @@ module Prism
       unless mask.dtype.kind.boolean?
         raise DtypeError.new(
           "remove requires a boolean series; #{mask.name.inspect} is #{mask.dtype}"
+        )
+      end
+      unless mask.size == row_count
+        raise ArgumentError.new(
+          "remove mask #{mask.name.inspect} has #{mask.size} rows; the frame has #{row_count}"
         )
       end
 

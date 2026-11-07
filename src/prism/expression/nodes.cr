@@ -540,14 +540,10 @@ module Prism
       if @overflowing && Coerce.overflowable?(ctx.types.dtype(@operand), @target)
         Coerce.cast_overflowing(datum, @target)
       elsif @strict
-        Coerce.cast_exact(datum, @target, cast_subject(@operand))
+        Coerce.cast_exact(datum, @target, @operand.error_subject)
       else
         Coerce.cast(datum, @target)
       end
-    end
-
-    private def cast_subject(operand : Expr) : String
-      operand.is_a?(Col) ? "column #{operand.name.inspect}" : operand.key
     end
   end
 
@@ -724,7 +720,7 @@ module Prism
     end
 
     def dtype(schema : Arrow::Schema) : Arrow::DataType
-      require_boolean!(@condition.dtype(schema))
+      require_boolean!(@condition, schema)
       # `Coerce.target` rather than a bare unify, so a literal branch follows the
       # same rule arithmetic does: it adopts the column's dtype when the cast is
       # lossless (`int32_col` + `lit(7)` stays `Int32`) and widens both sides when
@@ -750,11 +746,12 @@ module Prism
       )
     end
 
-    private def require_boolean!(dtype : Arrow::DataType) : Nil
+    private def require_boolean!(condition : Expr, schema : Arrow::Schema) : Nil
+      dtype = condition.dtype(schema)
       return if dtype.kind.boolean?
 
       raise DtypeError.new(
-        "if_else needs a boolean condition, got #{dtype}"
+        "if_else needs a boolean condition; #{condition.error_subject} is #{dtype}"
       )
     end
   end

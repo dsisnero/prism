@@ -20,6 +20,10 @@
   shares buffers where Arrow allows it.
 - Name the column in every error, e.g.
   `Prism::ColumnNotFound.new("name: no such column (have: a, b, c)")`.
+  `Expr#error_subject` (`column "v"` for a bare column, the canonical key
+  otherwise) and `Expr#error_name` (the bare name, for a message that already
+  says "column") are the two shapes; `spec/prism/error_context_spec.cr` is the
+  matrix that keeps a new verb from raising a bare dtype error.
 
 ## Types
 

@@ -191,6 +191,22 @@ module Prism
       true
     end
 
+    # A short name for error messages: the column when the expression is a bare
+    # column, otherwise its canonical key.
+    #
+    # Principle 6 ("fail with context") is enforced by
+    # `spec/prism/error_context_spec.cr`, so new nodes should build their
+    # messages with this rather than interpolating a dtype alone.
+    def error_subject : String
+      self.is_a?(Col) ? "column #{(self.as(Col)).name.inspect}" : key
+    end
+
+    # The bare name to attribute an error to, for the places that already say
+    # "column": `sum requires a numeric column; "s" is Utf8`.
+    def error_name : String
+      self.is_a?(Col) ? (self.as(Col)).name : key
+    end
+
     # Child expressions, in evaluation order. Used by `Prism::Cse`.
     def children : Array(Expr)
       [] of Expr

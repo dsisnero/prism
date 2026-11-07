@@ -18,6 +18,13 @@ module Prism
     end
 
     def filter(expr : Expr) : LazyFrame
+      dtype = expr.dtype(@plan.schema)
+      unless dtype.kind.boolean?
+        raise DtypeError.new(
+          "filter expects a boolean predicate; #{expr.error_subject} is #{dtype}"
+        )
+      end
+
       LazyFrame.new(Plan::Filter.new(@plan, expr))
     end
 
@@ -50,6 +57,10 @@ module Prism
       # here rather than when `collect` builds a frame with an unreachable column.
       names = list.map { |expr| Prism::LazyFrame.output_name(expr) }
       Prism.ensure_unique_names!(names, "select")
+      # A missing column is the same contract: infer each output field now, so the
+      # error names the column instead of surfacing from the executor.
+      schema = @plan.schema
+      list.each { |expr| Prism.output_field(expr, Prism::LazyFrame.output_name(expr), schema) }
       LazyFrame.new(Plan::Select.new(@plan, list))
     end
 
@@ -408,6 +419,12 @@ module Prism
           "column #{name.inspect} is a grouping key; an aggregate cannot reuse the name",
         )
       end
+
+      # Infer the keys and the aggregates now, so a column name or a dtype the
+      # plan cannot honour fails here — naming it — instead of inside `collect`.
+      schema = @input.schema
+      @keys.each(&.dtype(schema))
+      columns.each_value(&.dtype(schema))
 
       LazyFrame.new(
         Plan::GroupBy.new(@input, @keys, columns, @null_keys, @maintain_order)

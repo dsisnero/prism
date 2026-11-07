@@ -94,7 +94,9 @@ module Prism
 
     def eval(ctx : EvalContext) : Datum
       array = Datums.array(ctx.evaluate(@operand), ctx)
-      series = Series.new("aggregate", [array] of Arrow::ArrayBase, array.data_type)
+      # Name the column, not "aggregate": a wrong dtype for the function is
+      # reported by `Series#sum`/`#std`/… and has to say which column it was.
+      series = Series.new(@operand.error_name, [array] of Arrow::ArrayBase, array.data_type)
 
       case @fn
       when .first?
