@@ -81,6 +81,9 @@ All notable changes to this project are documented here. This project adheres to
   `with_row_index` is a plan node (`Plan::WithRowIndex`) because a row's number
   depends on the rows before it — filters and windows are never moved across it,
   and projection pruning still reaches the scan.
+- `spec/prism/join_spec.cr` gained a join option matrix: eleven combinations
+  (`how` × `on`/`left_on`-`right_on` × `coalesce` × `nulls_equal` × `suffix`)
+  with both sides chunked, each compared with the unchunked join.
 - `spec/prism/scan_spec.cr`, the multi-row-group Parquet oracle: the reader's
   `limit`/`offset`/`predicate`/`columns` and the lazy pipelines over a
   three-row-group file are compared with the eager answer, and `explain` is
@@ -152,6 +155,14 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- Join coalescing drops the right **key** column when `left_on`/`right_on` name
+  different columns — `join(left_on: "id", right_on: "rid")` used to keep `rid`
+  in the output, because the check asked whether the right column's *name* was a
+  left key name. A right payload column that merely shares a name with a left key
+  used to be dropped instead of suffixed, losing data; it now stays as
+  `name_right`. `coalesce: false` keeps both key columns as before, and a full
+  join still keeps them apart unless `coalesce: true` (which now also drops the
+  right key and coalesces a right-only key into the left column).
 - `group_by(key).count` counts rows from a real column when the key is aliased:
   `group_by(col("k").alias("key")).count` used to build its row count from
   `"key"`, which is not a column, and raised `ColumnNotFound`. The source is now

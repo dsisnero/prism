@@ -171,7 +171,7 @@ describe Prism::DataFrame do
       joined["r"].to_a.should eq([20_i64, 10_i64, 30_i64])
     end
 
-    it "joins on differently named keys and keeps both key columns" do
+    it "coalesces differently named keys, dropping the right key column" do
       users = Prism.from_columns({
         user_id: Arrow::Int64Array.from_values([10_i64, 20_i64]),
         name:    Arrow::StringArray.from_values(["ann", "bob"]),
@@ -181,11 +181,98 @@ describe Prism::DataFrame do
         amount: Arrow::Float64Array.from_values([5.0]),
       })
 
+      # Polars keeps the left key column and drops the right one when coalescing,
+      # whatever the right key is called; `coalesce: false` keeps both.
       joined = users.join(orders, left_on: "user_id", right_on: "id", how: :left)
 
-      joined.column_names.should eq(["user_id", "name", "id", "amount"])
+      joined.column_names.should eq(["user_id", "name", "amount"])
       joined["user_id"].to_a.should eq([10_i64, 20_i64])
-      joined["id"].to_a.should eq([10_i64, nil])
+      joined["amount"].to_a.should eq([5.0, nil])
+
+      kept = users.join(
+        orders, left_on: "user_id", right_on: "id", how: :left, coalesce: false
+      )
+      kept.column_names.should eq(["user_id", "name", "id", "amount"])
+      kept["user_id"].to_a.should eq([10_i64, 20_i64])
+      kept["id"].to_a.should eq([10_i64, nil])
+    end
+
+    it "coalesces a full join on differently named keys into the left column" do
+      users = Prism.from_columns({
+        user_id: Arrow::Int64Array.from_values([10_i64, 20_i64]),
+      })
+      orders = Prism.from_columns({
+        id:     Arrow::Int64Array.from_values([10_i64, 30_i64]),
+        amount: Arrow::Int64Array.from_values([5_i64, 7_i64]),
+      })
+
+      joined = users.join(
+        orders, left_on: "user_id", right_on: "id", how: :full, coalesce: true
+      )
+
+      joined.column_names.should eq(["user_id", "amount"])
+      # The right-only key 30 lands in the left key column.
+      joined["user_id"].to_a.should eq([10_i64, 20_i64, 30_i64])
+
+      kept = users.join(
+        orders, left_on: "user_id", right_on: "id", how: :full, coalesce: false
+      )
+      kept.column_names.should eq(["user_id", "id", "amount"])
+      kept["id"].to_a.should eq([10_i64, nil, 30_i64])
+    end
+
+    it "keeps a right column that only shares a name with a left key" do
+      left = Prism.from_columns({
+        id:    Arrow::Int64Array.from_values([1_i64]),
+        value: Arrow::Int64Array.from_values([10_i64]),
+      })
+      right = Prism.from_columns({
+        rid: Arrow::Int64Array.from_values([1_i64]),
+        id:  Arrow::Int64Array.from_values([99_i64]),
+      })
+
+      # `id` on the right is a payload, not the key, so coalescing the keys must
+      # not drop it; it collides by name and takes the suffix.
+      joined = left.join(right, left_on: "id", right_on: "rid")
+
+      joined.column_names.should eq(["id", "value", "id_right"])
+      joined["id"].to_a.should eq([1_i64])
+      joined["id_right"].to_a.should eq([99_i64])
+    end
+
+    it "drops every right key of a differently named multi-key join" do
+      left = Prism.from_columns({
+        a:  Arrow::Int64Array.from_values([1_i64]),
+        b:  Arrow::StringArray.from_values(["x"]),
+        lv: Arrow::Int64Array.from_values([10_i64]),
+      })
+      right = Prism.from_columns({
+        ra: Arrow::Int64Array.from_values([1_i64]),
+        rb: Arrow::StringArray.from_values(["x"]),
+        rv: Arrow::Int64Array.from_values([20_i64]),
+      })
+
+      joined = left.join(right, left_on: ["a", "b"], right_on: ["ra", "rb"])
+
+      joined.column_names.should eq(["a", "b", "lv", "rv"])
+      joined["rv"].to_a.should eq([20_i64])
+    end
+
+    it "plans the differently named coalesce the same way lazily" do
+      users = Prism.from_columns({
+        user_id: Arrow::Int64Array.from_values([10_i64, 20_i64]),
+        name:    Arrow::StringArray.from_values(["ann", "bob"]),
+      })
+      orders = Prism.from_columns({
+        id:     Arrow::Int64Array.from_values([10_i64]),
+        amount: Arrow::Float64Array.from_values([5.0]),
+      })
+
+      lazy = users.lazy.join(orders.lazy, left_on: "user_id", right_on: "id", how: :left)
+      eager = users.join(orders, left_on: "user_id", right_on: "id", how: :left)
+
+      lazy.schema.should eq(eager.schema)
+      lazy.collect.to_arrow.should eq(eager.to_arrow)
     end
 
     it "suffixes colliding non-key columns" do
@@ -275,6 +362,59 @@ describe Prism::DataFrame do
     it "requires both left_on and right_on together" do
       expect_raises(ArgumentError) do
         join_left.join(join_right, left_on: "id")
+      end
+    end
+  end
+
+  describe "join option matrix" do
+    # The same left/right rows, once whole and once in two batches each: a join
+    # consolidates both sides, so where a chunk boundary falls cannot change the
+    # answer for any option.
+    it "answers the same rows with chunked sides as with whole sides" do
+      whole_left = Prism.from_columns({
+        "id"  => Arrow::Int64Array.from_nullable([1_i64, 2_i64, 3_i64, nil]),
+        "lv"  => Arrow::StringArray.from_values(["a", "b", "c", "d"]),
+        "dup" => Arrow::Int64Array.from_values([10_i64, 20_i64, 30_i64, 40_i64]),
+      })
+      whole_right = Prism.from_columns({
+        "id"  => Arrow::Int64Array.from_nullable([1_i64, 2_i64, 2_i64, nil]),
+        "rv"  => Arrow::StringArray.from_values(["A", "B1", "B2", "N"]),
+        "dup" => Arrow::Int64Array.from_values([100_i64, 200_i64, 500_i64, 400_i64]),
+      })
+      named_right = Prism.from_columns({
+        "rid" => Arrow::Int64Array.from_nullable([1_i64, 2_i64, 2_i64, 5_i64]),
+        "rv"  => Arrow::StringArray.from_values(["A", "B1", "B2", "E"]),
+      })
+
+      chunk = ->(frame : Prism::DataFrame) do
+        batch = frame.to_arrow
+        half = batch.num_rows // 2
+        Prism::DataFrame.new(
+          frame.schema, [batch.slice(0, half), batch.slice(half, batch.num_rows - half)]
+        )
+      end
+
+      left = chunk.call(whole_left)
+      right = chunk.call(whole_right)
+      named = chunk.call(named_right)
+
+      cases = {
+        "inner"               => {whole_left.join(whole_right, on: "id"), left.join(right, on: "id")},
+        "left"                => {whole_left.join(whole_right, on: "id", how: :left), left.join(right, on: "id", how: :left)},
+        "right"               => {whole_left.join(whole_right, on: "id", how: :right), left.join(right, on: "id", how: :right)},
+        "full"                => {whole_left.join(whole_right, on: "id", how: :full), left.join(right, on: "id", how: :full)},
+        "full coalesce"       => {whole_left.join(whole_right, on: "id", how: :full, coalesce: true), left.join(right, on: "id", how: :full, coalesce: true)},
+        "semi"                => {whole_left.join(whole_right, on: "id", how: :semi), left.join(right, on: "id", how: :semi)},
+        "anti"                => {whole_left.join(whole_right, on: "id", how: :anti), left.join(right, on: "id", how: :anti)},
+        "nulls equal"         => {whole_left.join(whole_right, on: "id", nulls_equal: true), left.join(right, on: "id", nulls_equal: true)},
+        "custom suffix"       => {whole_left.join(whole_right, on: "id", suffix: "_r"), left.join(right, on: "id", suffix: "_r")},
+        "differently named"   => {whole_left.join(named_right, left_on: "id", right_on: "rid"), left.join(named, left_on: "id", right_on: "rid")},
+        "differently named r" => {whole_left.join(named_right, left_on: "id", right_on: "rid", how: :right), left.join(named, left_on: "id", right_on: "rid", how: :right)},
+      }
+
+      cases.each do |label, (whole, chunked)|
+        chunked.schema.should eq(whole.schema), "#{label}: schema"
+        chunked.to_arrow.should eq(whole.to_arrow), "#{label}: rows"
       end
     end
   end

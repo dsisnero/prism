@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(774 examples, ~30 s warm). The table below is the only place that tracks status;
+(779 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -128,10 +128,15 @@ this line is the record of what the suite below was run against.
    **one-call aggregate** matrix (`sum`/`mean`/`std`/`variance`/`median`/`count`/
    `min`/`max`/`n_unique`, named and default) against the expression spellings —
    schema, dtypes, nullability and rows, on a chunked frame with nulls — and
-   found the eager side clean but the lazy side missing the verbs. Thinnest
-   oracle now: the **join option matrix** — every `how`, `on` vs
-   `left_on`/`right_on`, several keys, `suffix`, `coalesce` and `nulls_equal` —
-   against hand-built expectations, with both sides chunked.
+   found the eager side clean but the lazy side missing the verbs. Phase 48 ran
+   the **join option matrix** — every `how`, `on` vs `left_on`/`right_on`,
+   several keys, `suffix`, `coalesce` and `nulls_equal` — against hand-built
+   expectations with both sides chunked, and found the coalesce rule naming the
+   wrong column when the key names differ. Thinnest oracle now: the **IO option
+   matrix** — `read_csv`/`write_csv` (`header`, `delimiter`, `infer_rows`,
+   `batch_size`, schema by name), the Parquet reader and writer options
+   (`compression` × level, `row_group_size`, `statistics`, `batch_size`), and the
+   IPC round trip — beyond the dtype matrix the round-trip oracle already pins.
 4. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
    26–44, one of which (`is_in`) came from a downstream report. The tag goes on
    when a consumer needs it, not on a schedule.
@@ -143,10 +148,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **774 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**776**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**778**, ~1 min); with both
-set the suite is **780**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **779 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**781**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**783**, ~1 min); with both
+set the suite is **785**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -159,8 +164,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–47 follow
-them, the last being the lazy one-call aggregates (Phase 47).
+round-trip oracle and `2220ccf` the status-block record; phases 33–48 follow
+them, the last being the join coalesce fix (Phase 48).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -223,6 +228,7 @@ so a new feature starts from a clean tree.
 | 45 | `group_by` keys and aggregates declare the nullability `Expr#nullable?` can prove | **done** |
 | 46 | `LazyFrame#top_n`/`#with_row_index`, and the multi-row-group scan oracle | **done** |
 | 47 | Lazy one-call aggregates over the rule both `GroupBy` surfaces share | **done** |
+| 48 | Join coalescing drops the right key column, whatever the keys are called | **done** |
 
 ---
 
@@ -3332,6 +3338,53 @@ same `DuplicateColumn`/`ColumnNotFound`/`DtypeError` before the plan runs. Suite
 - **A shared rule is also a shared error.** Both surfaces now raise from the same
   function, so a lazy caller gets `ColumnNotFound` at plan time rather than a
   surprise at `collect`.
+
+### Phase 48 — join coalescing names the right key column (done)
+
+The probe was the join option matrix: every `how`, `on` against
+`left_on`/`right_on`, one and several keys, a custom `suffix`, `coalesce` both
+ways and `nulls_equal`, with nulls on both sides. Everything matched except
+**coalescing with differently named keys**:
+
+```text
+left.join(right, left_on: "id", right_on: "rid")   # coalesce defaults to true
+# before: ["id", "lv", "dup", "rid", "rv"]      <- the right key survived
+# after:  ["id", "lv", "dup", "rv"]             <- Polars' one key column
+```
+
+The rule was `coalesce && left_keys.includes?(field.name)` — it asked whether
+the right column's name was a **left** key name. That is only true when both
+sides call the key the same thing, so `left_on`/`right_on` with different names
+kept the right key column. Worse, a right **payload** column that shared a name
+with a left key was dropped instead of suffixed, losing data (it is not the join
+key at all). The rule is now `coalesce && right_keys.includes?(field.name)`:
+coalescing drops the right *key*, and a name collision with a left key is a
+payload that takes the suffix. `coalesce: false` still keeps both key columns,
+and a full join without `coalesce: true` still keeps them apart — and a
+right-only key still lands in the left key column under `full, coalesce: true`.
+
+The matrix is pinned as an oracle: `spec/prism/join_spec.cr` now runs eleven
+option combinations with both sides chunked and untested alternatives — every
+case compares schema and rows against the unchunked join, so a change to the
+gather or to `compose` cannot make the answer depend on chunk boundaries.
+
+**Acceptance:** the differently named-key spec now asserts the coalesced schema
+(and the `coalesce: false` variant), a full join on differently named keys
+coalesces the right-only key into the left column, a right payload sharing a left
+key's name keeps its data under `id_right`, a multi-key join drops every right
+key, and the lazy plan produces the same schema and rows as the eager join.
+Suite: 779 examples.
+
+**Notes carried forward:**
+
+- **A "same name" check is not a "same key" check.** The two keys can be the same
+  logical column under different names, which is exactly what `right_on:`
+  exists for; every place that maps right columns back to left ones has to use
+  the key *pair*, not the name.
+- **Coalescing is a schema operation, not a value one.** The right key is
+  dropped and its values are only needed to fill the left key on the outer
+  side; treating the name as the identity both kept the column and, in the
+  payload case, deleted a column that was never a key.
 
 ## 13. Testing strategy
 

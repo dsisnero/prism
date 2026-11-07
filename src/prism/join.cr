@@ -5,8 +5,11 @@ module Prism
   #
   # - the **right** side is the build side: its keys become a hash table;
   # - **null keys never match** unless `nulls_equal` is true (SQL semantics);
-  # - key columns are **coalesced** (the right copy is dropped) for inner, left
-  #   and right joins, and kept apart for `full` unless `coalesce: true`;
+  # - the right **key** column is **coalesced** away for inner, left and right
+  #   joins, and kept apart for `full` unless `coalesce: true` — whatever the two
+  #   keys are called (`left_on`/`right_on` may differ), so a right column that
+  #   only shares a name with a left key is a payload and is suffixed, not
+  #   dropped;
   # - `semi`/`anti` are membership filters that emit left rows and left columns
   #   only, so repeated right keys never duplicate rows.
   #
@@ -191,7 +194,11 @@ module Prism
       end
 
       right_fields.each_with_index do |field, index|
-        next if coalesce && left_keys.includes?(field.name)
+        # Coalescing keeps one key column: the right *key* is dropped, whatever it
+        # is called, because `left_on`/`right_on` may name different columns. A
+        # right column that merely shares a name with a left key is a payload and
+        # takes the suffix below instead of disappearing.
+        next if coalesce && right_keys.includes?(field.name)
 
         name = field.name
         name = "#{name}#{suffix}" if names.includes?(name)
@@ -306,6 +313,12 @@ module Prism
     # `how` is `:inner` (default), `:left`, `:right`, `:full` (alias `:outer`),
     # `:semi`, or `:anti`. Null keys do not match unless `nulls_equal: true`.
     # Colliding non-key columns from the right side get `suffix` (`_right`).
+    #
+    # The right **key** column is coalesced away by default for inner, left and
+    # right joins (and for full only with `coalesce: true`) — it is the right key
+    # whether or not `left_on`/`right_on` name it the same as the left one. A
+    # right column that merely shares a name with a left key is a payload, so it
+    # stays with the suffix. `coalesce: false` keeps both key columns.
     def join(
       other : DataFrame,
       *,
