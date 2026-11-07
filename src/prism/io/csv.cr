@@ -11,6 +11,12 @@ module Prism
   # reachable by name; `batch_size` bounds each output batch and must be
   # positive.
   #
+  # Inference is `arrow-cr`'s (arrow-rs' regex classifier): leading zeros are
+  # integers, a value that overflows `Int64` stays text, `NaN`/`inf` and
+  # `1e5` are floats, booleans are case-insensitive, and a date/timestamp shape
+  # is validated against the window — one value it cannot parse makes the column
+  # text instead of failing the read.
+  #
   # The all-string schema is built here rather than left to Arrow: `arrow-cr`'s
   # `infer_schema(bytes, 0)` is upstream-faithful and infers *no* types, so it
   # returns the header with every field `Null`. Passing that through would read
@@ -79,7 +85,7 @@ module Prism
     resolved = if supplied = schema
                  match_csv_schema(format, bytes, supplied, header)
                else
-                 infer_csv_schema(format, bytes, infer_rows)
+                 infer_csv_schema(format, bytes, header, infer_rows)
                end
 
     # A matched schema is in the file's own order, so the reader can check the
@@ -167,6 +173,21 @@ module Prism
     bytes[3..]
   end
 
+  # The decoder the reader and the inference window share, so quoting,
+  # delimiters, comments and line endings are handled once.
+  private def self.csv_decoder(format : Arrow::Csv::Format) : Arrow::Csv::RecordDecoder
+    Arrow::Csv::RecordDecoder.new(
+      delimiter: format.delimiter || 0x2C_u8,
+      quote: format.quote || 0x22_u8,
+      escape: format.escape,
+      terminator: format.terminator,
+      comment: format.comment,
+      num_columns: 0,
+      truncated_rows: format.truncated_rows?,
+      enforce_columns: false,
+    )
+  end
+
   # Matches a supplied schema to the file by name.
   #
   # The reader parses by position, so handing it a schema in another order
@@ -227,16 +248,7 @@ module Prism
   # delimiters, comments and line endings are handled once. Bounded to one record
   # rather than decoding the file.
   private def self.csv_first_record(format : Arrow::Csv::Format, bytes : Bytes) : Array(String)
-    decoder = Arrow::Csv::RecordDecoder.new(
-      delimiter: format.delimiter || 0x2C_u8,
-      quote: format.quote || 0x22_u8,
-      escape: format.escape,
-      terminator: format.terminator,
-      comment: format.comment,
-      num_columns: 0,
-      truncated_rows: format.truncated_rows?,
-      enforce_columns: false,
-    )
+    decoder = csv_decoder(format)
     decoder.feed(bytes)
     decoder.feed(Bytes.empty)
 
@@ -251,27 +263,81 @@ module Prism
   # `infer_rows: 0` means "do not guess": take the names Arrow found in the
   # header and make every field a nullable string, which is Polars'
   # `infer_schema_length=0` contract. Anything else is Arrow's inference, with
-  # one correction: a column whose window held no value infers `Null`, and a
-  # `Null` column then reads every *later* value as null — a 101st row's `5`
-  # would disappear because the first 100 records were empty. `Null` is never a
-  # useful CSV inference, so it falls back to `Utf8`, the one dtype that cannot
-  # lose a value. A header-only file has no rows at all and lands here too.
+  # two corrections:
+  #
+  # - a column whose window held no value infers `Null`, and a `Null` column then
+  #   reads every *later* value as null — a 101st row's `5` would disappear
+  #   because the first 100 records were empty. `Null` is never a useful CSV
+  #   inference, so it falls back to `Utf8`, the one dtype that cannot lose a
+  #   value. A header-only file has no rows at all and lands here too;
+  # - a date or timestamp is inferred by *shape* (arrow-rs' regex), so a value in
+  #   that shape which does not parse — `2024-13-45` — would fail the whole read.
+  #   The window is validated and the column falls back to `Utf8` instead, which
+  #   is Polars' rule and cannot lose a value.
   private def self.infer_csv_schema(
     format : Arrow::Csv::Format,
     bytes : Bytes,
+    header : Bool,
     infer_rows : Int32,
   ) : Arrow::Schema
     inferred = format.infer_schema(bytes, infer_rows).first
+    window = infer_rows == 0 ? [] of Array(String) : csv_window(format, bytes, header, infer_rows)
 
-    fields = inferred.fields.to_a.map do |field|
-      if infer_rows == 0 || field.data_type.null?
-        Arrow::Field.new(field.name, Arrow::DataType.utf8, true)
-      else
-        field
-      end
+    fields = inferred.fields.to_a.map_with_index do |field, index|
+      dtype = if infer_rows == 0 || field.data_type.null? || temporal_unparsable?(field.data_type, window, index)
+                Arrow::DataType.utf8
+              else
+                field.data_type
+              end
+      Arrow::Field.new(field.name, dtype, true)
     end
 
     Arrow::Schema.new(Arrow::Fields.from(fields))
+  end
+
+  # The first `max_records` data records as strings, for the temporal check.
+  private def self.csv_window(
+    format : Arrow::Csv::Format,
+    bytes : Bytes,
+    header : Bool,
+    max_records : Int32,
+  ) : Array(Array(String))
+    limit = header && max_records < Int32::MAX ? max_records + 1 : max_records
+    decoder = csv_decoder(format)
+    decoder.feed(bytes)
+    decoder.feed(Bytes.empty)
+
+    rows = [] of Array(Bytes)
+    decoder.decode_into(rows, limit)
+    rows.shift if header
+    rows.map { |row| row.map { |field| String.new(field) } }
+  end
+
+  # Whether the inferred temporal dtype fails to parse a value in the window.
+  #
+  # Only the temporal dtypes are shape-classified rather than parse-validated, so
+  # this is the one place a value can be inferred into a dtype that then rejects
+  # it. Empty cells are nulls and are skipped; a dtype that parses every value
+  # keeps its inference.
+  private def self.temporal_unparsable?(
+    dtype : Arrow::DataType,
+    window : Array(Array(String)),
+    column : Int32,
+  ) : Bool
+    return false unless dtype.temporal?
+
+    values = window.compact_map do |row|
+      value = row[column]?
+      value if value && !value.empty?
+    end
+    return false if values.empty?
+
+    strings = Arrow::StringArray.from_values(values).as(Arrow::ArrayBase)
+    begin
+      Arrow.cast(strings, dtype).null_count > 0
+    rescue Arrow::ArrowError
+      true
+    end
   end
 
   # Rejects a dtype CSV cannot carry, naming the column.

@@ -106,6 +106,11 @@ All notable changes to this project are documented here. This project adheres to
   cells (a zero width renders only the header), and passes `width:`/`height:`/
   `dtypes:`/`focus:` through. `examples/viewer.cr` now uses it instead of its own
   rows/columns formatter.
+- `spec/prism/io/csv_inference_spec.cr`, the CSV inference matrix: integers
+  (leading zeros, `-0`, overflow), floats, case-insensitive booleans, mixed
+  columns, the text fallbacks (whitespace, underscores, `+2`, a precision-heavy
+  decimal), dates and timestamps with the precision promotion, the two
+  fallbacks, and the supplied-schema path.
 - `spec/prism/fill_null_spec.cr`, the `fill_null` matrix: the value form's
   per-column flags and values (including a decimal taking an integer), the hash
   form and its errors, the strategy's cross-chunk carry, chunked-vs-whole
@@ -210,6 +215,10 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- `read_csv` falls back to text for a date- or timestamp-shaped column whose
+  window cannot be parsed (`2024-13-45`), instead of inferring the temporal dtype
+  and failing the whole read. A supplied `schema:` still raises, because there
+  the dtype is the caller's contract.
 - `fill_null(nil)` no longer widens the schema: filling nulls with null changes
   nothing, so a non-null column keeps its flag and a nullable one keeps its own
   (`FillNull#nullable?` now reads the operand first and the replacement only

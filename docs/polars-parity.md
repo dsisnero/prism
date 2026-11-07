@@ -244,7 +244,13 @@ division raises instead of nulling (§17).
 including `0` meaning "read every column as string", and a window that holds no
 value for a column falls back to string instead of a `Null` column — Polars
 infers `String` there too, and a `Null` column would read every later value as
-null. Writing refuses what has no faithful text form (binary, nested), which is
+null. The classifier itself is arrow-rs': regular expressions over the window,
+where Polars parses values. The observable differences: `+2` is text here (the
+integer pattern has no sign but a leading `-`), an `Int64` overflow stays text
+instead of becoming an approximate float, leading zeros are still integers, and
+dates and timestamps are inferred by shape — Prism then validates the window, so
+one impossible date (`2024-13-45`) makes the column text instead of failing the
+read. Writing refuses what has no faithful text form (binary, nested), which is
 what Polars' CSV serializer does with `datatype {dtype} cannot be written to
 CSV`; Prism's error names the column and points at Parquet or IPC. An empty cell
 is null, so a real empty string does not survive a CSV round trip (Polars has

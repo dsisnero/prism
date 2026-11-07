@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(865 examples, ~30 s warm). The table below is the only place that tracks status;
+(871 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -65,9 +65,9 @@ empty-frame CSV header), the Phase 50 join key dtype matrix (lossless numeric
 key widening), the Phase 51 display matrix, the Phase 52 `bubbles` table
 adapter, the Phase 53 `cast(overflowing: true)` — Polars' `wrap_numerical` — on
 all four surfaces, the Phase 54 styled-renderer matrix, the Phase 55
-error-context matrix, the Phase 56 `concat`/`hstack` matrix, and the Phase 57
-`fill_null` matrix. Phases 0–57 are closed apart from the cosmetic local folder
-rename.
+error-context matrix, the Phase 56 `concat`/`hstack` matrix, the Phase 57
+`fill_null` matrix, and the Phase 58 CSV inference matrix. Phases 0–58 are
+closed apart from the cosmetic local folder rename.
 
 **Dependencies verified against:** `arrow-cr` `4cea6a1` (bumped 2026-11-06 by a
 full `shards update` from `fab3c36`: 28 commits of `arrow-ord` comparison/sort
@@ -154,10 +154,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **865 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**867**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**869**, ~1 min); with both
-set the suite is **871**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **871 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**873**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**875**, ~1 min); with both
+set the suite is **877**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -170,8 +170,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–57 follow
-them, the last being the `fill_null` matrix (Phase 57).
+round-trip oracle and `2220ccf` the status-block record; phases 33–58 follow
+them, the last being the CSV inference matrix (Phase 58).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -244,6 +244,7 @@ so a new feature starts from a clean tree.
 | 55 | Error-context matrix: every failure path names the column, mask or expression | **done** |
 | 56 | `concat`/`hstack` matrix: chunking, nullability, seeds, and a column-less `hstack` | **done** |
 | 57 | `fill_null` matrix: the three forms, flags, chunk carry, and the no-op fill | **done** |
+| 58 | CSV inference matrix: value shapes, and a date shape that cannot parse reads as text | **done** |
 
 ---
 
@@ -3774,6 +3775,43 @@ holey operands (frame and expression), zero-row and zero-batch frames, and the
 - **A no-op verb must be a no-op in the schema too.** Filling nulls with null
   reads as a harmless call; widening the schema turns it into a `concat` failure
   three steps later.
+
+### Phase 58 — the CSV inference matrix (done)
+
+The inference rules are `arrow-cr`'s (arrow-rs' regex classifier), so the probe
+walked the shapes a reader meets and recorded what each becomes: leading zeros
+and `-0` as integers, an `Int64` overflow as text (not an approximate float),
+`1e5`/`.5`/`NaN`/`inf` as floats, case-insensitive booleans, integers widening to
+float in a mixed column, anything with text staying text, whitespace and
+underscores significant, all-empty windows as text, and dates/timestamps
+inferred. Two differences from Polars' parse-based classifier came out, and one
+was a read failure:
+
+- **`+2` is text.** arrow-rs' integer pattern is `^-?(\d+)$`, so a leading plus
+  keeps the whole column as strings even though the parser would accept it.
+  Polars parses and would call it an integer. Faithful to the dependency, so it
+  is documented rather than worked around.
+- **A date-shaped value that cannot parse failed the read.** `2024-13-45` matches
+  the date *shape*, so the window inferred `Date32` and the reader then rejected
+  the value — a file Polars would read as text. Inference now validates the
+  window for a temporal dtype and falls back to `Utf8` when any value in it fails
+  to parse, which is Polars' rule and the same value-preserving fallback the
+  `Null` case already follows. An explicit `schema:` still raises, because there
+  the dtype is the caller's contract.
+
+**Acceptance:** `spec/prism/io/csv_inference_spec.cr` pins every shape above,
+the mixed-column rules, the date and timestamp promotion (including a date and
+timestamp in one column), the two fallbacks, the all-empty window, and the
+supplied-schema path that still raises. Suite: 871 examples.
+
+**Notes carried forward:**
+
+- **Shape classification needs a parse check to be safe.** A regex can identify
+  the *form* of a value; only parsing tells you it is a value. The inference
+  layer now does both for the one family it shape-classifies.
+- **Matching the dependency is not the same as matching Polars.** `+2` is
+  arrow-rs' answer and Polars' opposite; the plan records it so the next reader
+  does not mistake it for a port bug.
 
 ## 13. Testing strategy
 
