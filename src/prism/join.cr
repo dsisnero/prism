@@ -10,6 +10,11 @@ module Prism
   #   keys are called (`left_on`/`right_on` may differ), so a right column that
   #   only shares a name with a left key is a payload and is suffixed, not
   #   dropped;
+  # - **key dtypes may differ** when a lossless numeric common dtype exists
+  #   (`Int32` against `Int64` matches as `Int64`); the output keeps the left
+  #   key's dtype, so a coalesced `right`/`full` join requires the right key to
+  #   fit it, and pairs with no lossless common dtype are refused with the
+  #   advice to cast;
   # - `semi`/`anti` are membership filters that emit left rows and left columns
   #   only, so repeated right keys never duplicate rows.
   #
@@ -46,10 +51,19 @@ module Prism
       right_batch = right.to_arrow
       left_key_arrays = fetch_columns(left_batch, left_keys)
       right_key_arrays = fetch_columns(right_batch, right_keys)
-      check_dtypes(left_keys, left_key_arrays, right_key_arrays)
+      should_coalesce = coalesce.nil? ? how != :full : coalesce
 
+      # Match in a lossless common dtype; the output keeps the left key's dtype,
+      # so a coalesced right/full join needs the right key to fit it.
+      match_dtypes = resolve_key_dtypes(
+        left_keys, left_key_arrays, right_key_arrays, how, should_coalesce
+      )
       left_rows, right_rows = match(
-        left_key_arrays, right_key_arrays, left_keys, how, nulls_equal
+        cast_for_match(left_key_arrays, match_dtypes),
+        cast_for_match(right_key_arrays, match_dtypes),
+        left_keys,
+        how,
+        nulls_equal,
       )
 
       if {:semi, :anti}.includes?(how)
@@ -61,7 +75,6 @@ module Prism
       # schema; `compose` restores the precise nullability afterwards.
       left_taken = take_rows(left_batch, left_rows, relaxed(left_batch.schema))
       right_taken = take_rows(right_batch, right_rows, relaxed(right_batch.schema))
-      should_coalesce = coalesce.nil? ? how != :full : coalesce
 
       compose(
         left_taken,
@@ -184,6 +197,12 @@ module Prism
           right_index = right_fields.index { |candidate| candidate.name == right_name }
           if right_index
             other = right_taken.column(right_index)
+            # The two keys match in their common dtype, but the output column is
+            # the left one; a coalesced right/full join was only allowed when the
+            # right key fits it, so this cast is lossless.
+            if other.data_type != field.data_type
+              other = Arrow.cast(other, field.data_type).as(Arrow::ArrayBase)
+            end
             column = Datums.zip(Arrow.is_not_null(column), column, other)
           end
         end
@@ -284,19 +303,70 @@ module Prism
       end
     end
 
-    private def check_dtypes(
+    # The dtype each key pair matches in.
+    #
+    # Identical dtypes match as they are. Otherwise the widest **lossless**
+    # numeric dtype is used (`Int32` against `Int64` matches as `Int64`), the rule
+    # Polars applies before hashing. A coalesced right/full join writes the key
+    # into the *left* column, so when the common dtype is wider than the left one
+    # there is nowhere to put a right-only key: that is refused with the advice to
+    # cast the keys, rather than wrapping or nulling the value.
+    private def resolve_key_dtypes(
       names : Array(String),
       left : Array(Arrow::ArrayBase),
       right : Array(Arrow::ArrayBase),
-    ) : Nil
-      left.each_with_index do |array, index|
+      how : Symbol,
+      coalesce : Bool,
+    ) : Array(Arrow::DataType)
+      left.map_with_index do |array, index|
         counterpart = right[index]
-        next if array.data_type == counterpart.data_type
+        left_type = array.data_type
+        right_type = counterpart.data_type
+        next left_type if left_type == right_type
 
-        raise DtypeError.new(
-          "join key #{names[index].inspect} has dtype #{array.data_type} on the left " \
-          "and #{counterpart.data_type} on the right"
-        )
+        common = lossless_common(left_type, right_type) ||
+                 raise DtypeError.new(
+                   "join key #{names[index].inspect} has dtype #{left_type} on the left " \
+                   "and #{right_type} on the right; cast one side explicitly"
+                 )
+
+        if coalesce && (how == :right || how == :full) && common != left_type
+          raise DtypeError.new(
+            "join key #{names[index].inspect} is #{left_type} on the left and " \
+            "#{right_type} on the right; a coalesced #{how} join would have to " \
+            "store the right key in #{left_type} — cast the keys explicitly"
+          )
+        end
+
+        common
+      end
+    end
+
+    # The widest dtype both keys read losslessly, or `nil` when there is none.
+    #
+    # Integers widen to the wider width (signed with signed, unsigned with
+    # unsigned, a small unsigned into a signed that holds it); floats widen to the
+    # wider float. An integer with a float, or `UInt64` with a signed width, has
+    # no lossless common dtype — the same line Polars draws.
+    private def lossless_common(
+      left : Arrow::DataType,
+      right : Arrow::DataType,
+    ) : Arrow::DataType?
+      return nil unless (left.integer? && right.integer?) ||
+                        (left.floating? && right.floating?)
+
+      Coerce.unify(left, right)
+    rescue DtypeError
+      nil
+    end
+
+    private def cast_for_match(
+      arrays : Array(Arrow::ArrayBase),
+      dtypes : Array(Arrow::DataType),
+    ) : Array(Arrow::ArrayBase)
+      arrays.map_with_index do |array, index|
+        target = dtypes[index]
+        array.data_type == target ? array : Arrow.cast(array, target).as(Arrow::ArrayBase)
       end
     end
   end
@@ -319,6 +389,13 @@ module Prism
     # whether or not `left_on`/`right_on` name it the same as the left one. A
     # right column that merely shares a name with a left key is a payload, so it
     # stays with the suffix. `coalesce: false` keeps both key columns.
+    #
+    # Key dtypes may differ when a lossless numeric common dtype exists:
+    # `Int32` against `Int64` matches as `Int64` and the output keeps the left
+    # key's dtype. A coalesced right/full join needs the right key to fit the
+    # left dtype (otherwise it is refused with the advice to cast), and pairs
+    # with no lossless common dtype (integer against float, `UInt64` against a
+    # signed width) raise `Prism::DtypeError`.
     def join(
       other : DataFrame,
       *,

@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(795 examples, ~30 s warm). The table below is the only place that tracks status;
+(802 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -148,10 +148,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **795 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**797**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**799**, ~1 min); with both
-set the suite is **801**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **802 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**804**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**806**, ~1 min); with both
+set the suite is **808**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -164,8 +164,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–49 follow
-them, the last being the IO option matrix (Phase 49).
+round-trip oracle and `2220ccf` the status-block record; phases 33–50 follow
+them, the last being the join key dtype matrix (Phase 50).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -230,6 +230,7 @@ so a new feature starts from a clean tree.
 | 47 | Lazy one-call aggregates over the rule both `GroupBy` surfaces share | **done** |
 | 48 | Join coalescing drops the right key column, whatever the keys are called | **done** |
 | 49 | IO options round-trip; an empty frame keeps its CSV header; BOM and batch_size handled | **done** |
+| 50 | Join keys match through a lossless numeric common dtype; the key dtype matrix | **done** |
 
 ---
 
@@ -3433,6 +3434,47 @@ examples.
 - **A probe that starts at the options ends at the errors.** The truncating write
   was found by the test that checked an invalid compression, not by the happy
   path — the options matrix and the error matrix are the same walk.
+
+### Phase 50 — join keys widen losslessly, and the key dtype matrix (done)
+
+The probe joined two frames on each dtype in turn: every integer width, both
+floats, boolean, the three string and binary layouts, date/timestamp/duration,
+all interval units, all four decimal widths, a dictionary, a list and a
+fixed-size list. **Every one of them joined correctly** — `RowKeys` was already
+the whole story — so the matrix became an oracle rather than a fix
+(`spec/prism/join_spec.cr`, "join key dtypes").
+
+The gap was next to it: **two keys of different dtypes raised**, so
+`Int32.join(Int64)` failed where Polars upcasts both to a lossless supertype
+(`get_numeric_upcast_supertype_lossless`). The fix matches in a lossless common
+dtype:
+
+- integers widen to the wider width (signed with signed, unsigned with unsigned,
+  a small unsigned into a signed that holds it); floats widen to the wider float;
+- everything else (integer against float, `UInt64` against a signed width, a
+  string against a non-string) still raises `Prism::DtypeError` with the advice
+  to cast, which is the line Polars draws too;
+- the output keeps the **left** key's dtype, as Polars does for non-full joins.
+  A *coalesced* `right`/`full` join writes the key into the left column, so it
+  requires the right key to fit that dtype and otherwise refuses with a message
+  naming both dtypes — Prism will not wrap or null a key to make it fit. With
+  `coalesce: false` the two key columns stay separate, so any lossless pair is
+  allowed.
+
+**Acceptance:** the dtype matrix (26 keys) compares each join against hand-built
+rows and checks a left join's null fill; the widening specs cover both
+directions, unsigned and float widths, a left/semi/anti join, the coalesced
+`right`/`full` refusal, the `coalesce: false` escape, the lossy and unrelated
+refusals, and lazy/eager parity. Suite: 802 examples.
+
+**Notes carried forward:**
+
+- **A key comparison is numeric even when the dtypes are not.** Joining `Int32`
+  to `Int64` is the same question arithmetic already answers (`Coerce.unify`);
+  refusing it was a leftover from the identical-dtype check, not a decision.
+- **An output dtype is a promise about the next operation.** Keeping the left
+  key's dtype means a coalesced outer join must prove the right key fits it;
+  widening the output instead would silently change the caller's schema.
 
 ## 13. Testing strategy
 

@@ -366,6 +366,211 @@ describe Prism::DataFrame do
     end
   end
 
+  describe "join key dtypes" do
+    # The identical-dtype half of the matrix: every dtype `RowKeys` can key on
+    # joins with a hand-built expectation.
+    it "joins on every key dtype RowKeys handles" do
+      i256 = ->(value : Int128) { Arrow::I256.from_i128(value) }
+      cases = {
+        "Int8"          => {Arrow::PrimitiveArray(Int8).from_values([1_i8, 2_i8]).as(Arrow::ArrayBase), Arrow::PrimitiveArray(Int8).from_values([1_i8, 3_i8]).as(Arrow::ArrayBase)},
+        "Int16"         => {Arrow::PrimitiveArray(Int16).from_values([1_i16, 2_i16]).as(Arrow::ArrayBase), Arrow::PrimitiveArray(Int16).from_values([1_i16, 3_i16]).as(Arrow::ArrayBase)},
+        "Int32"         => {Arrow::PrimitiveArray(Int32).from_values([1_i32, 2_i32]).as(Arrow::ArrayBase), Arrow::PrimitiveArray(Int32).from_values([1_i32, 3_i32]).as(Arrow::ArrayBase)},
+        "Int64"         => {Arrow::Int64Array.from_values([1_i64, 2_i64]).as(Arrow::ArrayBase), Arrow::Int64Array.from_values([1_i64, 3_i64]).as(Arrow::ArrayBase)},
+        "UInt8"         => {Arrow::PrimitiveArray(UInt8).from_values([1_u8, 2_u8]).as(Arrow::ArrayBase), Arrow::PrimitiveArray(UInt8).from_values([1_u8, 3_u8]).as(Arrow::ArrayBase)},
+        "UInt16"        => {Arrow::PrimitiveArray(UInt16).from_values([1_u16, 2_u16]).as(Arrow::ArrayBase), Arrow::PrimitiveArray(UInt16).from_values([1_u16, 3_u16]).as(Arrow::ArrayBase)},
+        "UInt32"        => {Arrow::PrimitiveArray(UInt32).from_values([1_u32, 2_u32]).as(Arrow::ArrayBase), Arrow::PrimitiveArray(UInt32).from_values([1_u32, 3_u32]).as(Arrow::ArrayBase)},
+        "UInt64"        => {Arrow::PrimitiveArray(UInt64).from_values([1_u64, 2_u64]).as(Arrow::ArrayBase), Arrow::PrimitiveArray(UInt64).from_values([1_u64, 3_u64]).as(Arrow::ArrayBase)},
+        "Float32"       => {Arrow::PrimitiveArray(Float32).from_values([1.5_f32, 2.5_f32]).as(Arrow::ArrayBase), Arrow::PrimitiveArray(Float32).from_values([1.5_f32, 3.5_f32]).as(Arrow::ArrayBase)},
+        "Float64"       => {Arrow::Float64Array.from_values([1.5, 2.5]).as(Arrow::ArrayBase), Arrow::Float64Array.from_values([1.5, 3.5]).as(Arrow::ArrayBase)},
+        "Utf8"          => {Arrow::StringArray.from_values(["a", "b"]).as(Arrow::ArrayBase), Arrow::StringArray.from_values(["a", "c"]).as(Arrow::ArrayBase)},
+        "LargeUtf8"     => {Arrow::LargeStringArray.from_values(["a", "b"]).as(Arrow::ArrayBase), Arrow::LargeStringArray.from_values(["a", "c"]).as(Arrow::ArrayBase)},
+        "Utf8View"      => {Arrow::StringViewArray.from_values(["a", "b"]).as(Arrow::ArrayBase), Arrow::StringViewArray.from_values(["a", "c"]).as(Arrow::ArrayBase)},
+        "Binary"        => {Arrow::BinaryArray.from_values([Bytes[1_u8], Bytes[2_u8]]).as(Arrow::ArrayBase), Arrow::BinaryArray.from_values([Bytes[1_u8], Bytes[3_u8]]).as(Arrow::ArrayBase)},
+        "Date32"        => {Arrow::PrimitiveArray(Int32).from_values([10_i32, 20_i32]).with_data_type(Arrow::DataType.date32).as(Arrow::ArrayBase), Arrow::PrimitiveArray(Int32).from_values([10_i32, 30_i32]).with_data_type(Arrow::DataType.date32).as(Arrow::ArrayBase)},
+        "Date64"        => {Arrow::PrimitiveArray(Int64).from_values([86_400_000_i64, 172_800_000_i64]).with_data_type(Arrow::DataType.date64).as(Arrow::ArrayBase), Arrow::PrimitiveArray(Int64).from_values([86_400_000_i64, 259_200_000_i64]).with_data_type(Arrow::DataType.date64).as(Arrow::ArrayBase)},
+        "Timestamp"     => {Arrow::PrimitiveArray(Int64).from_values([1_000_000_i64, 2_000_000_i64]).with_data_type(Arrow::DataType.timestamp(Arrow::TimeUnit::Microsecond)).as(Arrow::ArrayBase), Arrow::PrimitiveArray(Int64).from_values([1_000_000_i64, 3_000_000_i64]).with_data_type(Arrow::DataType.timestamp(Arrow::TimeUnit::Microsecond)).as(Arrow::ArrayBase)},
+        "Duration"      => {Arrow::PrimitiveArray(Int64).from_values([1_000_i64, 2_000_i64]).with_data_type(Arrow::DataType.duration(Arrow::TimeUnit::Millisecond)).as(Arrow::ArrayBase), Arrow::PrimitiveArray(Int64).from_values([1_000_i64, 3_000_i64]).with_data_type(Arrow::DataType.duration(Arrow::TimeUnit::Millisecond)).as(Arrow::ArrayBase)},
+        "Interval(ym)"  => {Arrow::PrimitiveArray(Int32).from_values([1_i32, 2_i32]).with_data_type(Arrow::DataType.interval(Arrow::IntervalUnit::YearMonth)).as(Arrow::ArrayBase), Arrow::PrimitiveArray(Int32).from_values([1_i32, 3_i32]).with_data_type(Arrow::DataType.interval(Arrow::IntervalUnit::YearMonth)).as(Arrow::ArrayBase)},
+        "Interval(dt)"  => {Arrow::PrimitiveArray(Int64).from_values([1_000_i64, 2_000_i64]).with_data_type(Arrow::DataType.interval(Arrow::IntervalUnit::DayTime)).as(Arrow::ArrayBase), Arrow::PrimitiveArray(Int64).from_values([1_000_i64, 3_000_i64]).with_data_type(Arrow::DataType.interval(Arrow::IntervalUnit::DayTime)).as(Arrow::ArrayBase)},
+        "Decimal128"    => {Arrow::PrimitiveArray(Int128).from_values([123_i128, 456_i128]).with_data_type(Arrow::DataType.decimal128(10, 2)).as(Arrow::ArrayBase), Arrow::PrimitiveArray(Int128).from_values([123_i128, 789_i128]).with_data_type(Arrow::DataType.decimal128(10, 2)).as(Arrow::ArrayBase)},
+        "Decimal256"    => {Arrow::PrimitiveArray(Arrow::I256).from_values([i256.call(123_i128), i256.call(456_i128)]).with_data_type(Arrow::DataType.decimal256(40, 2)).as(Arrow::ArrayBase), Arrow::PrimitiveArray(Arrow::I256).from_values([i256.call(123_i128), i256.call(789_i128)]).with_data_type(Arrow::DataType.decimal256(40, 2)).as(Arrow::ArrayBase)},
+        "Dictionary"    => {Arrow::DictionaryArray(Int32).from_options(["a", "b"]).as(Arrow::ArrayBase), Arrow::DictionaryArray(Int32).from_options(["a", "c"]).as(Arrow::ArrayBase)},
+        "List"          => {Arrow::ListArray.from_iter_primitive(Int64, [[1_i64, 2_i64], [3_i64]]).as(Arrow::ArrayBase), Arrow::ListArray.from_iter_primitive(Int64, [[1_i64, 2_i64], [4_i64]]).as(Arrow::ArrayBase)},
+        "FixedSizeList" => {Arrow::FixedSizeListArray.from_iter_primitive(Int64, [[1_i64, 2_i64], [3_i64, 4_i64]], 2).as(Arrow::ArrayBase), Arrow::FixedSizeListArray.from_iter_primitive(Int64, [[1_i64, 2_i64], [5_i64, 6_i64]], 2).as(Arrow::ArrayBase)},
+      }
+
+      cases.each do |label, (left_key, right_key)|
+        left = Prism.from_columns({
+          "k"  => left_key,
+          "lv" => Arrow::Int64Array.from_values([10_i64, 20_i64]),
+        })
+        right = Prism.from_columns({
+          "k"  => right_key,
+          "rv" => Arrow::Int64Array.from_values([100_i64, 200_i64]),
+        })
+
+        joined = left.join(right, on: "k")
+        joined.row_count.should eq(1), label
+        joined["lv"].to_a.should eq([10_i64]), label
+        joined["rv"].to_a.should eq([100_i64]), label
+
+        left_joined = left.join(right, on: "k", how: :left)
+        left_joined.row_count.should eq(2), label
+        left_joined["rv"].to_a.should eq([100_i64, nil]), label
+      end
+    end
+
+    it "joins on a boolean key" do
+      # Two booleans cannot give one match and one miss with a two-row left, so
+      # this case stands alone rather than joining the uniform matrix.
+      left = Prism.from_columns({
+        "k"  => Arrow::BooleanArray.from_values([true, false]).as(Arrow::ArrayBase),
+        "lv" => Arrow::Int64Array.from_values([10_i64, 20_i64]),
+      })
+      right = Prism.from_columns({
+        "k"  => Arrow::BooleanArray.from_values([true]).as(Arrow::ArrayBase),
+        "rv" => Arrow::Int64Array.from_values([100_i64]),
+      })
+
+      joined = left.join(right, on: "k")
+      joined.row_count.should eq(1)
+      joined["lv"].to_a.should eq([10_i64])
+      left.join(right, on: "k", how: :left)["rv"].to_a.should eq([100_i64, nil])
+      left.join(right, on: "k", nulls_equal: true).row_count.should eq(1)
+    end
+
+    it "matches integer and float widths through their lossless supertype" do
+      # `left_on`/`right_on` with different key dtypes is not a dtype error when
+      # a lossless common dtype exists: matching happens in the wider one.
+      narrow = Prism.from_columns({
+        "id" => Arrow::PrimitiveArray(Int32).from_values([1_i32, 2_i32]).as(Arrow::ArrayBase),
+        "lv" => Arrow::Int64Array.from_values([10_i64, 20_i64]),
+      })
+      wide = Prism.from_columns({
+        "id" => Arrow::Int64Array.from_values([1_i64, 3_i64]).as(Arrow::ArrayBase),
+        "rv" => Arrow::Int64Array.from_values([100_i64, 300_i64]),
+      })
+
+      joined = narrow.join(wide, on: "id")
+      joined.row_count.should eq(1)
+      joined["rv"].to_a.should eq([100_i64])
+      # The output keeps the left key's dtype.
+      joined.dtypes["id"].should eq(Arrow::DataType.int32)
+
+      reversed = wide.join(narrow, on: "id")
+      reversed.row_count.should eq(1)
+      reversed.dtypes["id"].should eq(Arrow::DataType.int64)
+
+      unsigned = Prism.from_columns({
+        "id" => Arrow::PrimitiveArray(UInt8).from_values([1_u8]).as(Arrow::ArrayBase),
+      })
+      wider = Prism.from_columns({
+        "id" => Arrow::PrimitiveArray(UInt16).from_values([1_u16]).as(Arrow::ArrayBase),
+        "rv" => Arrow::Int64Array.from_values([7_i64]),
+      })
+      unsigned.join(wider, on: "id")["rv"].to_a.should eq([7_i64])
+
+      small = Prism.from_columns({
+        "id" => Arrow::PrimitiveArray(Float32).from_values([1.5_f32]).as(Arrow::ArrayBase),
+      })
+      larger = Prism.from_columns({
+        "id" => Arrow::Float64Array.from_values([1.5]).as(Arrow::ArrayBase),
+      })
+      small.join(larger, on: "id").row_count.should eq(1)
+    end
+
+    it "keeps the left rows of a left join across key widths" do
+      narrow = Prism.from_columns({
+        "id" => Arrow::PrimitiveArray(Int32).from_values([1_i32, 2_i32]).as(Arrow::ArrayBase),
+        "lv" => Arrow::StringArray.from_values(["a", "b"]),
+      })
+      wide = Prism.from_columns({
+        "id" => Arrow::Int64Array.from_values([1_i64]).as(Arrow::ArrayBase),
+        "rv" => Arrow::StringArray.from_values(["A"]),
+      })
+
+      joined = narrow.join(wide, on: "id", how: :left)
+      joined.column_names.should eq(["id", "lv", "rv"])
+      joined["id"].to_a.should eq([1_i32, 2_i32])
+      joined["rv"].to_a.should eq(["A", nil])
+
+      narrow.join(wide, on: "id", how: :semi)["id"].to_a.should eq([1_i32])
+      narrow.join(wide, on: "id", how: :anti)["id"].to_a.should eq([2_i32])
+    end
+
+    it "refuses a coalesced right or full join whose left key cannot hold the right" do
+      narrow = Prism.from_columns({
+        "id" => Arrow::PrimitiveArray(Int32).from_values([1_i32]).as(Arrow::ArrayBase),
+      })
+      wide = Prism.from_columns({
+        "id" => Arrow::Int64Array.from_values([1_i64, 5_i64]).as(Arrow::ArrayBase),
+      })
+
+      # The filled key would be stored in the left dtype, which cannot represent
+      # every right-only key; both are refused with the same advice.
+      expect_raises(Prism::DtypeError, /cast/) do
+        narrow.join(wide, on: "id", how: :right)
+      end
+      expect_raises(Prism::DtypeError, /cast/) do
+        narrow.join(wide, on: "id", how: :full, coalesce: true)
+      end
+
+      # The other direction fits: a wider left key can hold every right key, so
+      # the coalesced right join fills it from the right side.
+      wide_left = Prism.from_columns({
+        "id" => Arrow::Int64Array.from_values([1_i64]).as(Arrow::ArrayBase),
+      })
+      narrow_right = Prism.from_columns({
+        "id" => Arrow::PrimitiveArray(Int32).from_values([1_i32, 5_i32]).as(Arrow::ArrayBase),
+      })
+      filled = wide_left.join(narrow_right, on: "id", how: :right)
+      filled.dtypes["id"].should eq(Arrow::DataType.int64)
+      filled["id"].to_a.should eq([1_i64, 5_i64])
+
+      # Without coalescing the two key columns stay separate, so it works.
+      uncoalesced = narrow.join(wide, on: "id", how: :full, coalesce: false)
+      uncoalesced.column_names.should eq(["id", "id_right"])
+      uncoalesced["id"].to_a.should eq([1_i32, nil])
+      uncoalesced["id_right"].to_a.should eq([1_i64, 5_i64])
+    end
+
+    it "still refuses pairs with no lossless common dtype" do
+      ints = Prism.from_columns({
+        "id" => Arrow::Int64Array.from_values([1_i64]),
+      })
+      floats = Prism.from_columns({
+        "id" => Arrow::Float64Array.from_values([1.0]),
+      })
+      text = Prism.from_columns({
+        "id" => Arrow::StringArray.from_values(["1"]),
+      })
+      unsigned = Prism.from_columns({
+        "id" => Arrow::PrimitiveArray(UInt64).from_values([1_u64]).as(Arrow::ArrayBase),
+      })
+
+      expect_raises(Prism::DtypeError, /key/) { ints.join(floats, on: "id") }
+      expect_raises(Prism::DtypeError, /key/) { ints.join(text, on: "id") }
+      expect_raises(Prism::DtypeError, /key/) { ints.join(unsigned, on: "id") }
+    end
+
+    it "plans the widening the same way lazily" do
+      narrow = Prism.from_columns({
+        "id" => Arrow::PrimitiveArray(Int32).from_values([1_i32, 2_i32]).as(Arrow::ArrayBase),
+        "lv" => Arrow::Int64Array.from_values([10_i64, 20_i64]),
+      })
+      wide = Prism.from_columns({
+        "id" => Arrow::Int64Array.from_values([1_i64, 3_i64]).as(Arrow::ArrayBase),
+        "rv" => Arrow::Int64Array.from_values([100_i64, 300_i64]),
+      })
+
+      lazy = narrow.lazy.join(wide.lazy, on: "id")
+      eager = narrow.join(wide, on: "id")
+
+      lazy.schema.should eq(eager.schema)
+      lazy.collect.to_arrow.should eq(eager.to_arrow)
+    end
+  end
+
   describe "join option matrix" do
     # The same left/right rows, once whole and once in two batches each: a join
     # consolidates both sides, so where a chunk boundary falls cannot change the

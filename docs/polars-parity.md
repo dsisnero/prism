@@ -157,7 +157,12 @@ shared names, `left_on:`/`right_on:` otherwise; colliding non-key columns take
 `suffix: "_right"`; **null keys never match** unless `nulls_equal: true`; key
 columns are coalesced except for `full`, unless `coalesce:` says otherwise. That
 is Polars' rule set, so a ported join usually needs only the symbol syntax
-changed.
+changed. Key dtypes may differ when a **lossless numeric common dtype** exists
+(`Int32` against `Int64` matches as `Int64`, Polars' `upcast_supertype_lossless`);
+the output keeps the left key's dtype, so a *coalesced* `right`/`full` join
+refuses a right key the left dtype cannot hold instead of wrapping it, and pairs
+with no lossless common dtype (integer against float, `UInt64` against a signed
+width) are refused with the advice to cast.
 
 **Coercion follows the column.** Comparing or combining a column with a literal
 casts the literal into the column's dtype when that is lossless, otherwise both

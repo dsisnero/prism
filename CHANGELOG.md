@@ -69,6 +69,13 @@ All notable changes to this project are documented here. This project adheres to
   `DataFrame`/`GroupBy` — the declaration no longer describes those columns, and
   `from_dataframe` is the way back in. Typed rows already matched
   `DataFrame#rows` for every declared dtype; the spec now compares them.
+- Join keys accept a **lossless numeric common dtype**: `Int32` against `Int64`
+  joins by matching in `Int64` (the rule Polars applies before hashing), the same
+  for unsigned widths and `Float32`/`Float64`. The output keeps the left key's
+  dtype; a coalesced `right`/`full` join refuses a right key the left dtype
+  cannot hold (with the advice to cast) instead of wrapping it, and pairs with no
+  lossless common dtype (integer against float, `UInt64` against a signed width)
+  still raise `Prism::DtypeError`.
 - `LazyGroupBy` one-call aggregates: `sum`, `mean`, `min`, `max`, `median`,
   `std`, `var`, `n_unique` and `count`, in both the named and the default
   ("every eligible column") forms, matching the eager `GroupBy` verb for verb.
@@ -86,6 +93,10 @@ All notable changes to this project are documented here. This project adheres to
   the CSV `header`/`delimiter`/`infer_rows`/`batch_size`, quoted newlines, CRLF,
   IPC file and stream, the no-batch header, the BOM, and the one cell CSV cannot
   carry (an empty string reads back as null).
+- `spec/prism/join_spec.cr` gained a join key dtype matrix — every dtype
+  `RowKeys` handles (all numeric widths, boolean, the string and binary layouts,
+  temporal, interval, decimal, dictionary, list, fixed-size list) joined against
+  hand-built rows — plus the lossless-widening cases around it.
 - `spec/prism/join_spec.cr` gained a join option matrix: eleven combinations
   (`how` × `on`/`left_on`-`right_on` × `coalesce` × `nulls_equal` × `suffix`)
   with both sides chunked, each compared with the unchunked join.
