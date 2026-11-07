@@ -99,6 +99,22 @@ describe Prism::LazyFrame do
 
       lazy.collect.should eq(eager)
     end
+
+    it "keeps the rows when a computed column is the only one needed" do
+      # Projection pruning reaches the scan with an empty requirement when the
+      # consumer only wants a column the plan computes; a zero-column scan cannot
+      # carry a row count, so one column stays in the read set.
+      path = lazy_parquet_path
+
+      derived = Prism.scan_parquet(path).with_column("x", lit(1_i64)).select("x").collect
+      derived.row_count.should eq(Prism.read_parquet(path).row_count)
+      derived["x"].to_a.all? { |value| value == 1_i64 }.should be_true
+
+      plan = Prism.scan_parquet(path).with_row_index.select("index")
+      plan.collect["index"].to_a
+        .should eq([0_u32, 1_u32, 2_u32, 3_u32, 4_u32] of Prism::Value)
+      plan.explain.should contain("WithRowIndex")
+    end
   end
 
   describe "name collisions" do

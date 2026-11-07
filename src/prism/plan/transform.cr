@@ -191,6 +191,43 @@ module Prism
       end
     end
 
+    # Prepends a positional row number.
+    #
+    # A node rather than an expression: the number of a row depends on the rows
+    # before it, which the per-batch expression evaluator cannot see. It is also
+    # the reason no rewrite may move work across it — numbering after a filter or
+    # a window is not the filter or window of a numbering.
+    class WithRowIndex < Node
+      getter input : Node
+      getter name : String
+      getter offset : Int32
+
+      def initialize(@input : Node, @name : String, @offset : Int32 = 0)
+      end
+
+      def schema : Arrow::Schema
+        index = Arrow::Field.new(@name, Arrow::DataType.uint32, false)
+        Arrow::Schema.new([index] + @input.schema.fields.to_a)
+      end
+
+      def children : Array(Node)
+        [@input]
+      end
+
+      def rebuild(children : Array(Node)) : Node
+        WithRowIndex.new(children[0], @name, @offset)
+      end
+
+      def execute : DataFrame
+        @input.execute.with_row_index(@name, @offset)
+      end
+
+      def describe(io : IO, indent : Int) : Nil
+        line(io, indent, "WithRowIndex #{@name.inspect} offset=#{@offset}")
+        describe_children(io, indent)
+      end
+    end
+
     # Drops duplicate rows by key.
     class Distinct < Node
       getter input : Node

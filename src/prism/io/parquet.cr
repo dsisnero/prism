@@ -60,6 +60,12 @@ module Prism
     available = builder.schema.fields.map(&.name)
 
     requested = columns.try(&.map(&.to_s).to_a)
+    if requested && requested.empty?
+      raise ArgumentError.new(
+        "columns must name at least one column; a frame has no zero-column " \
+        "shape (pass nil to read every column)"
+      )
+    end
     requested.try &.each do |name|
       raise ColumnNotFound.new(name, available) unless available.includes?(name)
     end

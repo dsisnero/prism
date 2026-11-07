@@ -111,6 +111,11 @@ describe "lazy verb parity" do
         "head"                     => {frame.head(2), frame.lazy.head(2)},
         "tail"                     => {frame.tail(2), frame.lazy.tail(2)},
         "slice"                    => {frame.slice(1, 2), frame.lazy.slice(1, 2)},
+        "top_n (desc)"             => {frame.top_n(2, "qty"), frame.lazy.top_n(2, "qty")},
+        "top_n (asc)"              => {frame.top_n(2, "qty", order: :asc), frame.lazy.top_n(2, "qty", order: :asc)},
+        "top_n (two keys)"         => {frame.top_n(2, "region", "qty"), frame.lazy.top_n(2, "region", "qty")},
+        "with_row_index"           => {frame.with_row_index, frame.lazy.with_row_index},
+        "with_row_index (named)"   => {frame.with_row_index("n", offset: 5), frame.lazy.with_row_index("n", offset: 5)},
         "group_by + aggregate"     => {frame.group_by("region").aggregate(n: col("qty").sum), frame.lazy.group_by("region").aggregate(n: col("qty").sum)},
       }
 

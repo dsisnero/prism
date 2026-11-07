@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(754 examples, ~30 s warm). The table below is the only place that tracks status;
+(770 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -57,8 +57,9 @@ were moving work across them), the Phase 41 `rank` on decimal columns, which the
 `Series` and expressions now share, and the Phase 43 `Series` statistical
 aggregates (`std`/`variance`/`median`), which are the expression aggregates
 themselves, the Phase 44 typed-frame verb parity plus the reserved-field guard,
-and the Phase 45 tightened `group_by` nullability (keys and aggregates, through
-one `Expr#nullable?`). Phases 0–45 are closed apart from the cosmetic local
+the Phase 45 tightened `group_by` nullability (keys and aggregates, through one
+`Expr#nullable?`), and the Phase 46 lazy parity for `top_n`/`with_row_index` plus
+the Parquet scan oracle. Phases 0–46 are closed apart from the cosmetic local
 folder rename.
 
 **Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
@@ -118,13 +119,16 @@ this line is the record of what the suite below was run against.
    materialized 1000x small (`shard_issues/arrow-cr.6.md`), Phase 43 closed the
    last aggregate gap between `Series` and `Expr`, Phase 44 closed the
    typed-frame gaps, and Phase 45 tightened `group_by` nullability. The
-   row-reshaping probe ran too and found the invariant holds: `distinct`,
-   `group_by`, `join` and the sorts all consolidate through `#to_arrow`, so a
-   three-batch frame answers row for row like the one-batch frame (pinned by
-   `spec/prism/multi_batch_spec.cr`). Thinnest oracle now: a **Parquet scan with
-   several row groups** — the one source that really streams — with projection,
-   predicate, a limit and a slice pinned to a sort, each compared with the eager
-   answer.
+   row-reshaping probe found the invariant holds (`distinct`, `group_by`, `join`
+   and the sorts consolidate through `#to_arrow`, pinned by
+   `spec/prism/multi_batch_spec.cr`), and Phase 46's **Parquet multi-row-group**
+   probe came back clean too: projection, predicate, limit, offset and the
+   lazy pipelines (including sort-plus-window and group-by-plus-window) all
+   match the eager answer, pinned by `spec/prism/scan_spec.cr`. Thinnest oracle
+   now: the **`group_by` one-call aggregates** (`sum`/`mean`/`std`/`variance`/
+   `median`/`count`/`min`/`max`/`n_unique`) against their expression spellings —
+   values, dtypes and the Phase 45 nullability — on a frame with nulls and
+   chunks.
 4. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
    26–44, one of which (`is_in`) came from a downstream report. The tag goes on
    when a consumer needs it, not on a schedule.
@@ -136,10 +140,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **754 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**756**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**758**, ~1 min); with both
-set the suite is **760**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **770 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**772**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**774**, ~1 min); with both
+set the suite is **776**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -152,8 +156,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–45 follow
-them, the last being the tightened `group_by` nullability (Phase 45).
+round-trip oracle and `2220ccf` the status-block record; phases 33–46 follow
+them, the last being the lazy `top_n`/`with_row_index` parity (Phase 46).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -214,6 +218,7 @@ so a new feature starts from a clean tree.
 | 43 | `Series#std`/`#variance`/`#median`, the aggregates `Expr` already had | **done** |
 | 44 | Typed frames expose the frame's row/schema verbs; reserved field names are rejected up front | **done** |
 | 45 | `group_by` keys and aggregates declare the nullability `Expr#nullable?` can prove | **done** |
+| 46 | `LazyFrame#top_n`/`#with_row_index`, and the multi-row-group scan oracle | **done** |
 
 ---
 
@@ -3226,6 +3231,61 @@ Suite: 754 examples.
 - **A group is never empty.** That one fact is why the value aggregates follow
   their operand instead of defaulting to nullable; the sample statistics are the
   only aggregates whose answer can be missing for a non-null group.
+
+### Phase 46 — the lazy surface finishes its parity, and the scan oracle (done)
+
+The probe for this phase was a **Parquet file with three row groups** — the only
+source that really streams — read through the options (`limit`, `offset`,
+`predicate`, `columns`) and through lazy pipelines (`head`, `slice`, `filter`,
+`sort + head`, `sort + slice`, `group_by + head`, `distinct + head`). Every row
+matched the eager answer, and `explain` showed the pushdowns reaching the scan
+with the reader applying predicate-then-window across row groups. A clean probe
+is still an artifact: `spec/prism/scan_spec.cr` pins the matrix, so a change to
+a pushdown or to the reader wiring fails a spec.
+
+The gap the walk did expose was on `LazyFrame`: the eager surface had `top_n` and
+`with_row_index` and the lazy one had neither (the Phase 34 parity table never
+listed them).
+
+- **`LazyFrame#top_n`** is the lazy spelling of `sort_by(...).head(count)` — no
+  new execution path. The optimizer pins the window to the sort, so only the
+  prefix that can land in it is ordered, exactly as the eager verb's bounded
+  sort does.
+- **`LazyFrame#with_row_index`** needed a plan node (`Plan::WithRowIndex`). A row's
+  number depends on the rows before it, so no per-batch expression can produce
+  it. The node delegates to the eager verb (so chunk numbering is continuous),
+  declares the index as `uint32` and non-null, and rejects a duplicate name or a
+  negative offset when the plan is built.
+- **The optimizer placement contract:** projection pruning passes
+  `required - index name` to the input (the index is produced here), and no
+  filter or window moves across the node — numbering after a filter renumbers the
+  survivors, and a window with an offset would renumber from zero. The other
+  passes rebuild it generically.
+
+**A pre-existing bug fell out of the node's own spec.** Projection pruning could
+hand a scan an **empty** projection when the only required column was computed
+above it: `scan.with_column("x", lit(1)).select("x")` and the new
+`scan.with_row_index.select("index")` both died with "select needs at least one
+column" from `read_parquet`. An empty projection is not "read nothing" — the scan
+still has to carry the row count — so the rule keeps the first column in the read
+set, and `read_parquet(columns: [])` now raises a clear `ArgumentError` instead
+of the incidental error from the projection code.
+
+**Acceptance:** `spec/prism/row_index_spec.cr` covers continuous numbering across
+chunks, offset, the declared schema (first, `uint32`, non-null), duplicate and
+negative errors, a filter and a slice that must not cross the node, and a scan
+numbered like a frame (with pruning under a filter). The parity table gains four
+rows (`top_n` desc/asc/two keys, `with_row_index` default and named/offset);
+`spec/prism/lazy_spec.cr` pins the computed-column projection on a scan; and
+`spec/prism/io/parquet_spec.cr` pins the empty column list. Suite: 770 examples.
+
+**Notes carried forward:**
+
+- **A positional column is a node, not an expression.** Everything else in the
+  expression layer is row-local; a row number is not, and the place to say so is
+  the plan.
+- **"Read no columns" is not free.** A scan's projection carries two things, the
+  columns and the row count, and only the columns can be empty.
 
 ## 13. Testing strategy
 

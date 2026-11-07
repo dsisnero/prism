@@ -254,6 +254,34 @@ module Prism
       LazyFrame.new(Plan::Limit.new(@plan, offset.to_i32, count.to_i32))
     end
 
+    # Keeps the first `count` rows of the sorted frame: the lazy spelling of the
+    # eager `top_n`, and of `sort_by(...).head(count)`. The optimizer pins the
+    # window to the sort, so only the rows that can land in it are ordered.
+    def top_n(
+      count : Int,
+      *keys : String | Symbol | SortKey,
+      order : Symbol = :desc,
+      nulls : Symbol = :last,
+    ) : LazyFrame
+      raise ArgumentError.new("count must be >= 0 (got #{count})") if count < 0
+
+      sort_by(*keys, order: order, nulls: nulls).head(count)
+    end
+
+    # Adds a positional row number as the first column, like the eager verb.
+    #
+    # A plan node, not an expression: a row's number depends on the rows before
+    # it. The optimizer leaves it in place — a filter or a window below it would
+    # renumber the surviving rows — but projection pruning still reaches the
+    # scan (`required - index name`).
+    def with_row_index(name : String | Symbol = "index", offset : Int = 0) : LazyFrame
+      column = name.to_s
+      raise ArgumentError.new("offset must be >= 0 (got #{offset})") if offset < 0
+      raise DuplicateColumn.new(column) if @plan.schema.fields.find_field(column)
+
+      LazyFrame.new(Plan::WithRowIndex.new(@plan, column, offset.to_i32))
+    end
+
     def group_by(
       *keys : String | Symbol | Expr,
       null_keys : Symbol = :first,

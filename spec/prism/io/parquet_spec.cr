@@ -160,6 +160,12 @@ describe "Parquet IO" do
     end
   end
 
+  it "rejects an empty column list, which no frame shape can express" do
+    expect_raises(ArgumentError, /columns must name at least one/) do
+      Prism.read_parquet(parquet_io(SpecFrames.sales), columns: [] of String)
+    end
+  end
+
   it "rejects an unknown predicate column" do
     expect_raises(Prism::ColumnNotFound, /nope/) do
       Prism.read_parquet(parquet_io(SpecFrames.sales), predicate: col("nope") > lit(1))

@@ -69,6 +69,16 @@ All notable changes to this project are documented here. This project adheres to
   `DataFrame`/`GroupBy` — the declaration no longer describes those columns, and
   `from_dataframe` is the way back in. Typed rows already matched
   `DataFrame#rows` for every declared dtype; the spec now compares them.
+- `LazyFrame#top_n(count, *keys, order:, nulls:)` and `#with_row_index(name,
+  offset:)`, the last two eager verbs without a lazy spelling. `top_n` is
+  `sort_by(...).head(count)`, so the optimizer's bounded sort does the work;
+  `with_row_index` is a plan node (`Plan::WithRowIndex`) because a row's number
+  depends on the rows before it — filters and windows are never moved across it,
+  and projection pruning still reaches the scan.
+- `spec/prism/scan_spec.cr`, the multi-row-group Parquet oracle: the reader's
+  `limit`/`offset`/`predicate`/`columns` and the lazy pipelines over a
+  three-row-group file are compared with the eager answer, and `explain` is
+  checked for the pushdowns.
 - `Series#sort(order:, nulls:)`, `#slice(offset, length)`, `#head(n)` and
   `#tail(n)`. `sort` uses `Prism::SortEngine` — the strategy behind `sort_by` and
   `group_by` — so a column orders exactly like a one-column frame for every dtype
@@ -136,6 +146,12 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- Projection pruning no longer hands a Parquet scan an empty column list when the
+  only required column is computed above it — `scan.with_column("x",
+  lit(1)).select("x")` used to die with "select needs at least one column". An
+  empty projection still has to carry the row count, so the rule keeps the first
+  column in the read set, and `read_parquet(columns: [])` raises an
+  `ArgumentError` that says why a frame cannot be zero-column.
 - `Prism.define_schema` no longer lets a field name be swallowed by its own
   parameter list: the first parameter is now `__schema` (a field named `schema`
   used to fail with `undefined constant UserSchema`, pointing at the call rather

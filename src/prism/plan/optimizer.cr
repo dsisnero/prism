@@ -54,6 +54,11 @@ module Prism
         needed = required | node.predicates.flat_map(&.columns).to_set
         names = node.full_schema.fields.map(&.name)
           .select { |name| needed.includes?(name) }
+        # A scan with no columns cannot carry a row count, and a frame has no
+        # zero-column shape, so when everything above only needs a computed
+        # column (`with_column("x", lit(1))`, `with_row_index`) read one column
+        # to keep the rows.
+        names = [node.full_schema.fields.to_a.first.name] if names.empty?
         # A projection over every column buys nothing, so leave the scan bare
         # and let `explain` show that nothing was pruned.
         return node if names.size == node.full_schema.fields.size
@@ -106,6 +111,14 @@ module Prism
         # through unchanged. No limit pushdown: `:backward` reads rows *after*
         # the window, so cutting the input would change the answer.
         Plan::FillNull.new(prune_projections(node.input, required), node.strategy)
+      when Plan::WithRowIndex
+        # The index is produced by this node, so it is not a requirement on the
+        # input; everything else passes through.
+        needed = required.dup
+        needed.delete(node.name)
+        Plan::WithRowIndex.new(
+          prune_projections(node.input, needed), node.name, node.offset
+        )
       when Plan::Limit
         Plan::Limit.new(
           prune_projections(node.input, required), node.offset, node.count

@@ -25,10 +25,10 @@ that is only Polars'.
 | Add/replace columns | `df.with_columns(...)` | `df.with_column(name, expr)` / `df.with_columns(name: expr)` |
 | Drop columns | `df.drop("a")` | `df.drop("a")` |
 | Rename | `df.rename({"a": "b"})` | `df.rename({"a" => "b"})`, or `df.rename("a", "b")` |
-| Row index | `df.with_row_index()` | `df.with_row_index()` |
+| Row index | `df.with_row_index()` | `df.with_row_index()`, lazy `lf.with_row_index()` |
 | Sort | `df.sort("a", descending=True, nulls_last=True)` | `df.sort_by("a", order: :desc, nulls: :last)` |
 | Multi-key sort | `df.sort(["a", "b"], descending=[False, True])` | `df.sort_by(col("a").asc, col("b").desc)` |
-| Top *k* | `df.top_k(10, by="price")` | `df.top_n(10, "price")` |
+| Top *k* | `df.top_k(10, by="price")` | `df.top_n(10, "price")`, lazy `lf.top_n(10, "price")` |
 | Bottom *k* | `df.bottom_k(10, by="price")` | `df.top_n(10, "price", order: :asc)` |
 | Group and aggregate | `df.group_by("k").agg(pl.col("v").sum())` | `df.group_by("k").aggregate(total: col("v").sum)` |
 | Named aggregate | `... .agg(pl.col("v").sum().alias("total"))` | `df.group_by("k").sum("v")` keeps the input name |
