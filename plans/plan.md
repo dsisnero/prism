@@ -23,16 +23,16 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(918 examples, ~30 s warm). The table below is the only place that tracks status;
+(925 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
-**Current focus:** none — Phases 0–62 are closed and nothing is queued. The next
+**Current focus:** none — Phases 0–63 are closed and nothing is queued. The next
 unit of work is a new phase chosen from item 3 (the next probe below).
 
 **State:** `0.2.0` is released — tagged `v0.2.0` on 2026-11-03, re-pointed the
 same day at the commit that carries Phase 26 (`is_in`,
 `read_csv(infer_rows: 0)`) because those closed two gaps a consumer was tracking
-and the tag had not left the machine. Everything since is **Phases 27–62**, on
+and the tag had not left the machine. Everything since is **Phases 27–63**, on
 `main` and unreleased: the oracles and fixes for the sort engine, `concat`,
 unique names, `fill_null`, nullability and casts, the IO round trip and option
 matrix, the expression layer over `arrow-cr`'s kernels, the `Series` verbs and
@@ -40,8 +40,9 @@ statistical aggregates, typed-frame parity, lazy parity (`top_n`,
 `with_row_index`, one-call aggregates), the join key dtypes and the coalesce
 rule, `cast(overflowing: true)`, the display work (plain, styled, `bubbles`), the
 error-context matrix, the CSV reader/inference fixes, and the `Series`/`group_by`
-matrices, the `Values`/`group_by` key materialization matrices, and the Arrow
-round trip. The phase table below is the record; no phase is open.
+matrices, the `Values`/`group_by` key materialization matrices, the Arrow round
+trip, and the lazy plan matrix. The phase table below is the record; no phase is
+open.
 
 **Dependencies verified against:** `arrow-cr` `4cea6a1` (bumped 2026-11-06 by a
 full `shards update` from `fab3c36`: 28 commits of `arrow-ord` comparison/sort
@@ -103,15 +104,16 @@ gitignored, so this line is the record of what the suite below was run against.
    the display grid break, the typed-frame verb surface, a column-less `hstack`,
    the no-op `fill_null`, the invalid-date read, the three `Series` comparison
    gaps, the `LargeList` materialization crash, the pruned `group_by` error
-   context, the silently-null malformed temporal dtype and the names-only schema
-   mismatch. Each probe leaves its matrix behind (`multi_batch_spec`,
-   `scan_spec`, the display, combine, fill_null, csv_inference, series_compare,
-   group_by_keys, values_matrix, roundtrip, error_context and bubbles specs), so
-   a later change fails a spec instead of a downstream query. **Next oracle: the
-   lazy plan matrix** — the same query through `lazy`/`collect` and the eager
-   verb with `explain`, checking that each optimizer pass is actually applied and
-   that the plan's schema matches the result, since the execution path is now
-   pinned on both ends but the plan between them is only spot-checked.
+   context, the silently-null malformed temporal dtype, the names-only schema
+   mismatch and the scan window a second limit replaced. Each probe leaves its
+   matrix behind (`multi_batch_spec`, `scan_spec`, the display, combine,
+   fill_null, csv_inference, series_compare, group_by_keys, values_matrix,
+   roundtrip, plan_matrix, error_context and bubbles specs), so a later change
+   fails a spec instead of a downstream query. **Next oracle: the expression
+   dtype matrix** — every node's `dtype(schema)` against the dtype its evaluation
+   actually produces, over the operand dtype families (numeric widths, floats,
+   strings, temporal, nested), since the planner trusts `dtype` and the
+   expression specs only spot-check the agreement the plan calls a property.
 
 4. **`0.2.1` waits for a consumer.** `0.2.0` is tagged; Phases 27–59 are
    unreleased and the changelog's `[Unreleased]` section already describes them
@@ -128,10 +130,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **918 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**920**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**922**, ~1 min); with both
-set the suite is **924**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **925 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**927**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**929**, ~1 min); with both
+set the suite is **931**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -144,8 +146,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–62 follow
-them, the last being the Arrow round-trip matrix (Phase 62).
+round-trip oracle and `2220ccf` the status-block record; phases 33–63 follow
+them, the last being the lazy plan matrix (Phase 63).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -223,6 +225,7 @@ so a new feature starts from a clean tree.
 | 60 | `group_by` key matrix: every dtype, chunking and null policy; plus the `LargeList` read crash | **done** |
 | 61 | `Values` materialization matrix: every dtype, slices, chunks; and malformed temporal units refused | **done** |
 | 62 | Arrow round-trip matrix: every dtype through `from_arrow`/`to_arrow`, and schema diffs that name the column | **done** |
+| 63 | Lazy plan matrix: eager parity, plan shape, pushdowns; and limit windows that compose on a scan | **done** |
 
 ---
 
@@ -3989,6 +3992,57 @@ examples.
   `Float16` NaN does not equal itself (same as `Float64`), so the round-trip
   values are compared through `inspect`; the bits are pinned separately in the
   `Values` matrix.
+
+### Phase 63 — the lazy plan matrix (done)
+
+Execution is now pinned on both ends (values, Arrow round trip); this phase pinned
+the plan between them. Two screens of calls: one compared **every verb's lazy
+spelling with its eager one** — schema (names, dtypes, nullability), rows, and the
+plan schema against the collected schema — for `select` (names and expressions),
+`filter`, `remove`, `with_column`/`with_columns`, three `sort_by` shapes,
+`head`/`tail`/`slice`/`limit`, both `distinct` shapes, `drop`, `rename`, `cast`,
+three `fill_null` shapes, `drop_nulls`, `with_row_index`, `top_n`, four `group_by`
+aggregations, `join`, and two chained queries. All of it agreed.
+
+The other read the plans: projection pruning into a Parquet scan (and the
+predicate's columns surviving it), a column-level conjunct left above the reader,
+predicates crossing `Select` but not a computed projection or a `WithColumn` they
+read, dead `WithColumn` elimination, `filter(lit(false))` folding to `Empty`, a
+limit crossing `Select`/`WithColumn` but not a backward fill, and the optimized
+versus unoptimized shapes.
+
+One real bug came out: **a second limit replaced the scan's window instead of
+composing with it.**
+
+```text
+Prism.scan_parquet(p).slice(2, 4).head(3).collect   # rows 0-2, not 2-4
+Prism.scan_parquet(p).slice(2, 4).head(10).collect  # all rows, not rows 2-4
+```
+
+`push_limits` composes windows on `Sort`/`GroupBy`/`Distinct` (`compose_slice`:
+offsets add, counts clamp), but `ScanParquet#with_limit` overwrote `@limit` and
+`@offset`, so the outer `head(3)` discarded the inner `slice(2, 4)`. In-memory
+frames were unaffected, because their limits stay `Limit` nodes — only a file scan
+was wrong, and it was wrong silently. `Plan::Slice` now owns that composition
+(`Slice#then`), `compose_slice` delegates to it, and `ScanParquet#with_limit`
+composes with the window it already carries. The docs' "nested limits compose"
+claim now covers the scan, which is where it was not true.
+
+**Acceptance:** `spec/prism/plan_matrix_spec.cr` is the matrix above: a 33-row
+lazy/eager parity table, the plan-schema check, the pushdown and folding shapes,
+the optimized/unoptimized pair, the scan-window composition, and ten pairs of
+windows (`slice`/`head`/`tail`/`with_row_index`/`sort`/`group_by`/`distinct`/
+`filter` chains) checked against the eager answer. Suite: 925 examples.
+
+**Notes carried forward:**
+
+- **A pushdown that composes in one place must compose everywhere it lands.**
+  The slice arithmetic existed and was correct for three node kinds; the scan
+  grew a fourth landing spot without it. The fix moves the rule onto
+  `Plan::Slice` so a new node gets it by construction.
+- **In-memory scans hid the bug.** `ScanBatches` has no pushdown slots, so only
+  a Parquet-backed plan exercises this path; the matrix writes a real file for
+  that reason rather than testing the optimizer against an in-memory frame.
 
 ## 13. Testing strategy
 

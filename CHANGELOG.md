@@ -106,6 +106,14 @@ All notable changes to this project are documented here. This project adheres to
   cells (a zero width renders only the header), and passes `width:`/`height:`/
   `dtypes:`/`focus:` through. `examples/viewer.cr` now uses it instead of its own
   rows/columns formatter.
+- `spec/prism/plan_matrix_spec.cr`, the lazy plan matrix: a 33-row lazy/eager
+  parity table (schema and rows for every verb, both kinds of `select`, three
+  `sort_by` shapes, both `distinct` shapes, three `fill_null` shapes, four
+  `group_by` aggregations, `join`, and chained queries); the plan schema against
+  the collected schema; projection pruning, predicate pushdown (and the
+  column-level conjunct that stays), dead-column elimination, constant folding,
+  and the optimized/unoptimized plan shapes; the scan-window composition; and ten
+  pairs of windows checked against the eager answer.
 - `spec/prism/roundtrip_spec.cr`, the Arrow round-trip matrix: a 35-case dtype
   table through `from_arrow`/`to_arrow` as one batch and as two, checking schema,
   nullability, row count, values and the zero-copy view; chunked dictionaries
@@ -240,6 +248,12 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- A second limit on a Parquet scan composes with the window already there instead
+  of replacing it. `Prism.scan_parquet(path).slice(2, 4).head(3)` read rows 0-2
+  rather than 2-4, and `.head(10)` read every row, because `ScanParquet#with_limit`
+  overwrote `offset`/`limit` while `Sort`/`GroupBy`/`Distinct` composed them.
+  `Plan::Slice#then` now owns the composition and every landing spot uses it;
+  in-memory frames were unaffected because their limits stay plan nodes.
 - A batch whose schema disagrees with its frame names the first difference
   instead of printing two identical column-name lists. `DataFrame.new` and
   `Prism.from_batches` answered `(batch: ["v"], frame: ["v"])` for a dtype or

@@ -523,9 +523,10 @@ Pass order, mirroring Polars:
    `Sort`/`GroupBy`/`Distinct` is not pushed below it,
    but it does not stay a separate node either: the window is pinned to that
    node (`Plan::Slice`), Polars' "limit 10 after the sort". Nested limits
-   compose there (offsets add, counts clamp). Anything else that reorders or
-   changes the row count (`Join`, a leftover `Filter`) leaves the `Limit` where
-   it is.
+   compose (offsets add, counts clamp) — including on the scan itself, so
+   `slice(2, 4).head(3)` reads rows 2-4 rather than replacing the window with
+   rows 0-2. Anything else that reorders or changes the row count (`Join`, a
+   leftover `Filter`) leaves the `Limit` where it is.
 
 Plan-level CSE is deferred, because repeated subexpressions are already memoized
 per chunk during evaluation. A pinned slice on `Sort` gathers only its window

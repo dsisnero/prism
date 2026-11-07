@@ -72,9 +72,19 @@ module Prism
         )
       end
 
+      # Narrows the scan's window. A scan may already carry one — `slice(2, 4)`
+      # followed by `head(3)` pushes both — so this composes rather than replaces:
+      # replacing dropped the earlier offset and read rows 0-2 instead of 2-4.
       def with_limit(offset : Int32, limit : Int32) : ScanParquet
+        window = if existing = @limit
+                   Plan::Slice.new(@offset || 0, existing).then(offset, limit)
+                 else
+                   Plan::Slice.new(offset, limit)
+                 end
+
         ScanParquet.new(
-          @path, @full_schema, @projection, @predicates, limit, offset, @batch_size
+          @path, @full_schema, @projection, @predicates,
+          window.count, window.offset, @batch_size
         )
       end
 

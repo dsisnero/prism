@@ -246,17 +246,13 @@ module Prism
       end
     end
 
-    # An inner window applies first, so the offsets add and the count is
-    # clamped to whatever the inner window left.
+    # An inner window applies first; `Plan::Slice#then` composes the two.
     private def compose_slice(
       existing : Plan::Slice?,
       offset : Int32,
       count : Int32,
     ) : Plan::Slice
-      return Plan::Slice.new(offset, count) unless existing
-
-      available = Math.max(existing.count - offset, 0)
-      Plan::Slice.new(existing.offset + offset, Math.min(available, count))
+      existing ? existing.then(offset, count) : Plan::Slice.new(offset, count)
     end
 
     private def constant_boolean(expr : Expr) : Bool?

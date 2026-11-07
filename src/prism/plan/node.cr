@@ -15,7 +15,18 @@ module Prism
     # after the sort") rather than pushing it below them, because those nodes
     # change which rows are where. The node applies the window to its own
     # output, so the plan keeps one node instead of a separate `Limit`.
-    record Slice, offset : Int32, count : Int32
+    record Slice, offset : Int32, count : Int32 do
+      # The window applied *after* this one.
+      #
+      # The inner window runs first, so the offsets add and the count is clamped
+      # to whatever the inner window left. Two `limit`s over one scan must go
+      # through this: replacing the window instead dropped the earlier offset and
+      # read the wrong rows (Phase 63).
+      def then(offset : Int32, count : Int32) : Slice
+        available = Math.max(self.count - offset, 0)
+        Slice.new(self.offset + offset, Math.min(available, count))
+      end
+    end
 
     # Column name an expression will produce.
     def self.output_name(expr : Expr) : String
