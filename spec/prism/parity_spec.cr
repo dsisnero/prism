@@ -168,10 +168,18 @@ describe "Series element-wise verbs" do
       .should eq([true, true, true, true, nil])
   end
 
-  it "rejects comparing different dtypes" do
-    other = SpecFrames.sales["qty"]
+  it "compares through a lossless common dtype, like the expression" do
+    # `price` is Float64 and `qty` Int64, so the comparison widens instead of
+    # rejecting the pair; a pair with no common dtype still raises.
+    prices = SpecFrames.sales["price"]
+    quantities = SpecFrames.sales["qty"]
 
-    expect_raises(Prism::DtypeError, /dtype/) { price_series == other }
+    combined = Prism.from_columns({
+      "p" => prices.to_arrow,
+      "q" => quantities.to_arrow,
+    })
+    expected = combined.select((col("p") == col("q")).alias("r"))["r"].to_a
+    (prices == quantities).to_a.should eq(expected)
   end
 
   it "rejects comparing different lengths" do

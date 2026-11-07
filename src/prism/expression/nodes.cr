@@ -136,7 +136,15 @@ module Prism
         require_boolean(@right, schema)
         Arrow::DataType.boolean
       elsif @op.comparison?
-        Coerce.target(@left, @right, schema)
+        target = Coerce.target(@left, @right, schema)
+        # A nested value has no comparison kernel (arrow-rs' `eq` refuses it), so
+        # the dtype check names the operand instead of letting the kernel raise.
+        if target.nested?
+          raise DtypeError.new(
+            "cannot compare #{@left.error_subject} (#{target}) values; " \
+            "compare a field of the value instead"
+          )
+        end
         Arrow::DataType.boolean
       else
         Coerce.arithmetic_plan(@op, @left, @right, schema).result
@@ -262,16 +270,7 @@ module Prism
     end
 
     private def integer_range(data_type : Arrow::DataType) : Tuple(Int128, Int128)?
-      case data_type.kind
-      when .int8?                        then {-128_i128, 127_i128}
-      when .int16?                       then {-32_768_i128, 32_767_i128}
-      when .int32?                       then {-2_147_483_648_i128, 2_147_483_647_i128}
-      when .int64?                       then {Int64::MIN.to_i128, Int64::MAX.to_i128}
-      when Arrow::DataType::Kind::UInt8  then {0_i128, 255_i128}
-      when Arrow::DataType::Kind::UInt16 then {0_i128, 65_535_i128}
-      when Arrow::DataType::Kind::UInt32 then {0_i128, 4_294_967_295_i128}
-      when Arrow::DataType::Kind::UInt64 then {0_i128, UInt64::MAX.to_i128}
-      end
+      Coerce.integer_range(data_type)
     end
 
     # Arithmetic cannot fold, so a literal that does not fit is an error rather

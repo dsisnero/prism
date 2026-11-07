@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(871 examples, ~30 s warm). The table below is the only place that tracks status;
+(879 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -66,8 +66,9 @@ key widening), the Phase 51 display matrix, the Phase 52 `bubbles` table
 adapter, the Phase 53 `cast(overflowing: true)` — Polars' `wrap_numerical` — on
 all four surfaces, the Phase 54 styled-renderer matrix, the Phase 55
 error-context matrix, the Phase 56 `concat`/`hstack` matrix, the Phase 57
-`fill_null` matrix, and the Phase 58 CSV inference matrix. Phases 0–58 are
-closed apart from the cosmetic local folder rename.
+`fill_null` matrix, the Phase 58 CSV inference matrix, and the Phase 59 `Series`
+comparison matrix. Phases 0–59 are closed apart from the cosmetic local folder
+rename.
 
 **Dependencies verified against:** `arrow-cr` `4cea6a1` (bumped 2026-11-06 by a
 full `shards update` from `fab3c36`: 28 commits of `arrow-ord` comparison/sort
@@ -154,10 +155,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **871 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**873**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**875**, ~1 min); with both
-set the suite is **877**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **879 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**881**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**883**, ~1 min); with both
+set the suite is **885**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -170,8 +171,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–58 follow
-them, the last being the CSV inference matrix (Phase 58).
+round-trip oracle and `2220ccf` the status-block record; phases 33–59 follow
+them, the last being the `Series` comparison matrix (Phase 59).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -245,6 +246,7 @@ so a new feature starts from a clean tree.
 | 56 | `concat`/`hstack` matrix: chunking, nullability, seeds, and a column-less `hstack` | **done** |
 | 57 | `fill_null` matrix: the three forms, flags, chunk carry, and the no-op fill | **done** |
 | 58 | CSV inference matrix: value shapes, and a date shape that cannot parse reads as text | **done** |
+| 59 | `Series` comparison matrix: dtype unification, the literal fold, and nested refusal | **done** |
 
 ---
 
@@ -3812,6 +3814,53 @@ supplied-schema path that still raises. Suite: 871 examples.
 - **Matching the dependency is not the same as matching Polars.** `+2` is
   arrow-rs' answer and Polars' opposite; the plan records it so the next reader
   does not mistake it for a port bug.
+
+### Phase 59 — the `Series` comparison matrix (done)
+
+The probe compared series pairs across dtypes (numeric widths, floats, the string
+layouts, decimals at different scales, dictionaries, nested values), literals on
+both sides of the operand's range, nulls, NaN and signed zero, chunk
+misalignment and length mismatches. Three real gaps came out, all of them places
+where the `Series` surface did not do what the expression surface does:
+
+- **A pair of different dtypes raised.** `df["i32"] == df["i64"]` said "cannot
+  compare dtype Int32 with Int64" while `col("i32") == col("i64")` compared in
+  `Int64`. `Series#compare` now unifies through `Coerce.combine_dtype`, the same
+  function `Binary#dtype` uses, so `Int32`/`Int64`, `Int64`/`Float64`,
+  `Utf8`/`LargeUtf8` and decimals at different scales all compare; a pair with no
+  lossless common dtype still raises, named after the series.
+- **An out-of-range integer literal nulled every row.** `int32_series > 9e9`
+  adopted `Int32` from the column and let the cast null the literal, answering
+  `[nil, nil]`; the expression path folds the same comparison to a constant
+  (`[false, false]`). The series now folds too, with the same table
+  (`Coerce.integer_range` is shared) and nulls preserved where the operand has
+  holes.
+- **A nested comparison surfaced an Arrow error.** `list_series == list_series`
+  raised `Nested comparison: List(Int64) == List(Int64)` from inside the kernel.
+  Both surfaces now refuse it at dtype time with `Prism::DtypeError` naming the
+  column, because arrow-cr has no nested comparison kernel.
+
+The matrix also confirmed two things that are contracts rather than bugs and are
+now documented: floats compare by Arrow's **total order** (`NaN == NaN` true,
+`-0.0 == 0.0` false — arrow-rs' semantics, the opposite of Polars), and keyed
+operations canonicalize both, so `is_in` and `==` can disagree about signed zero.
+
+**Acceptance:** `spec/prism/series_compare_spec.cr` covers the dtype-unification
+pairs (checked against the expression's answer), nulls, the total-order float
+cases, the literal fold on both sides of the range and its null handling, the
+nested refusal on both surfaces, chunk misalignment and the length error; the two
+existing specs that pinned "different dtype rejects" now pin the unified answer.
+Suite: 879 examples.
+
+**Notes carried forward:**
+
+- **A second surface that only partly mirrors the first is a bug factory.** Three
+  of the phase's findings were "the expression does this, the series does that".
+  The fix is to call the expression's own helpers (`Coerce.combine_dtype`,
+  `Coerce.integer_range`) rather than to reimplement the rule.
+- **Total order is a kernel contract, not IEEE.** `NaN == NaN` surprises anyone
+  who expects `==`; the docs say which operations use the kernel and which
+  canonicalize, so the disagreement is a stated rule instead of a discovery.
 
 ## 13. Testing strategy
 

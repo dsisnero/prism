@@ -396,12 +396,17 @@ module Prism
 
     # Element-wise comparisons, producing a boolean series.
     #
-    # `==`, `!=`, `<`, `<=`, `>`, `>=` accept another series or a scalar. A
-    # series comparison requires the same dtype and length; a scalar comparison
-    # coerces through `Prism::Coerce.with_literal`, so `series > 10` casts `10`
-    # to the column's dtype when that is lossless and widens both sides
-    # otherwise — the same rule expressions follow (§8.2). Comparing a numeric
-    # series with a string raises `Prism::DtypeError`.
+    # `==`, `!=`, `<`, `<=`, `>`, `>=` accept another series or a scalar. Two
+    # series unify to a lossless common dtype, exactly as `col("a") == col("b")`
+    # does (`Int32` against `Int64` compares in `Int64`, `Utf8` against
+    # `LargeUtf8` in `LargeUtf8`, decimals at the wider scale), and must have the
+    # same length; a scalar comparison coerces through
+    # `Prism::Coerce.with_literal`, so `series > 10` casts `10` to the column's
+    # dtype when that is lossless and widens both sides otherwise — the same rule
+    # expressions follow (§8.2). An integer literal the adopted dtype cannot hold
+    # folds to a constant mask (the expression path's answer), rather than being
+    # nulled by the cast. Comparing a numeric series with a string, or comparing
+    # nested values, raises `Prism::DtypeError` naming the series.
     #
     # The result is built for `DataFrame#filter`, which takes a boolean mask:
     #
@@ -791,14 +796,23 @@ module Prism
 
     # Series-versus-series comparison: both sides must already agree.
     private def compare(op : BinaryOp, other : Series) : Series
-      unless other.dtype == @dtype
-        raise DtypeError.new(
-          "#{@name.inspect}: cannot compare dtype #{@dtype} with #{other.dtype}"
-        )
-      end
       unless other.size == size
         raise ArgumentError.new(
           "#{@name.inspect}: cannot compare #{size} rows with #{other.size}"
+        )
+      end
+
+      # The expression's rule: unify to a lossless common dtype, not "the dtypes
+      # must be equal" (which is what the first implementation asked).
+      target = begin
+        Coerce.combine_dtype(@dtype, other.dtype, false, false)
+      rescue error : DtypeError
+        raise DtypeError.new("#{@name.inspect}: #{error.message}")
+      end
+      if target.nested?
+        raise DtypeError.new(
+          "#{@name.inspect}: cannot compare #{target} values with #{other.name.inspect}; " \
+          "compare a field of the value instead"
         )
       end
 
@@ -808,7 +822,7 @@ module Prism
                  [] of Arrow::ArrayBase
                else
                  comparable_chunks(other).map do |(left, right)|
-                   Kernels.apply_op(op, left, right)
+                   Kernels.apply_op(op, operand(left, target), operand(right, target))
                  end
                end
 
@@ -819,11 +833,52 @@ module Prism
     private def compare(op : BinaryOp, other : LiteralInput) : Series
       array = literal_array(other)
       target = Coerce.with_literal(@dtype, array.data_type)
+
+      # An integer literal the adopted dtype cannot hold would be nulled by the
+      # cast, so fold to the constant the expression path answers: `col("i32") >
+      # 9e9` is false on every row, not null.
+      if range = Coerce.integer_range(target)
+        if number = literal_integer(array)
+          minimum, maximum = range
+          if number < minimum || number > maximum
+            return constant_comparison(op, above: number > maximum)
+          end
+        end
+      end
+
       scalar = Coerce.cast(Arrow::Scalar(Arrow::ArrayBase).new(array), target)
 
       chunks = @chunks.map do |chunk|
         column = chunk.data_type == target ? chunk : Arrow.cast(chunk, target)
         Kernels.apply_op(op, column, scalar)
+      end
+
+      Series.new(@name, chunks, Arrow::DataType.boolean)
+    end
+
+    # The value of an integer literal array, widened so `UInt64` fits too.
+    private def literal_integer(array : Arrow::ArrayBase) : Int128?
+      case array.data_type.kind
+      when .int64?                       then array.as(Arrow::PrimitiveArray(Int64)).value(0).to_i128
+      when Arrow::DataType::Kind::UInt64 then array.as(Arrow::PrimitiveArray(UInt64)).value(0).to_i128
+      end
+    end
+
+    # The constant a comparison folds to when the literal is outside the
+    # operand's range: null where the operand is null, the answer elsewhere.
+    private def constant_comparison(op : BinaryOp, *, above : Bool) : Series
+      # The same table `Binary#fold_out_of_range` uses: a literal above the
+      # operand's range makes `column < literal` true and `column > literal` false.
+      constant = case op
+                 when .lt?, .lt_eq? then above
+                 when .gt?, .gt_eq? then !above
+                 when .eq?          then false
+                 else                    true
+                 end
+
+      chunks = @chunks.map do |chunk|
+        values = Arrow::BooleanArray.from_values(Array(Bool).new(chunk.len, constant))
+        Arrow.nullif(values, Arrow.is_null(chunk)).as(Arrow::ArrayBase)
       end
 
       Series.new(@name, chunks, Arrow::DataType.boolean)

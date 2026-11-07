@@ -376,6 +376,25 @@ module Prism
       ArithmeticPlan.new(operands[0], operands[1], arithmetic_dtype(op, operands))
     end
 
+    # The inclusive range an integer dtype can hold, or `nil` for anything else.
+    #
+    # `Arrow.can_cast_types` answers for types, not values, so an integer literal
+    # can pass it and still overflows the target at cast time (a safe cast would
+    # null it, a checked one would raise). Callers that hold the value, like
+    # `Prism::Series#compare` and `Prism::Binary`'s literal fold, use this to ask.
+    def integer_range(dtype : Arrow::DataType) : Tuple(Int128, Int128)?
+      case dtype.kind
+      when .int8?                        then {-128_i128, 127_i128}
+      when .int16?                       then {-32_768_i128, 32_767_i128}
+      when .int32?                       then {-2_147_483_648_i128, 2_147_483_647_i128}
+      when .int64?                       then {Int64::MIN.to_i128, Int64::MAX.to_i128}
+      when Arrow::DataType::Kind::UInt8  then {0_i128, 255_i128}
+      when Arrow::DataType::Kind::UInt16 then {0_i128, 65_535_i128}
+      when Arrow::DataType::Kind::UInt32 then {0_i128, 4_294_967_295_i128}
+      when Arrow::DataType::Kind::UInt64 then {0_i128, UInt64::MAX.to_i128}
+      end
+    end
+
     # The decimal dtype a null or literal side takes on, or `nil`.
     private def adopted_decimal(
       left_dtype : Arrow::DataType,

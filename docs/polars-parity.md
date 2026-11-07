@@ -180,6 +180,20 @@ raise `Prism::DtypeError` naming both dtypes rather than silently casting).
 Every other temporal pair is refused before data is read, where Polars would
 either implement it or raise at execution.
 
+**Comparisons unify dtypes, and floats follow Arrow's total order.** Two series
+compare through a lossless common dtype, exactly as two columns do (`Int32`
+against `Int64` in `Int64`, `Utf8` against `LargeUtf8` in `LargeUtf8`, decimals
+at the wider scale); an integer literal the column's dtype cannot hold folds to
+a constant, so `int32_series > 9e9` is `false` rather than null, which is also
+what the expression path answers. Floats compare by **IEEE 754 total order**, the
+contract of `arrow-cr`'s comparison kernels: `NaN == NaN` is true and
+`-0.0 == 0.0` is false — the opposite of IEEE `==` and of Polars. Keyed
+operations (`is_in`, joins, `distinct`, `group_by`) instead canonicalize
+`-0.0`/`0.0` to one key and every NaN to one key, so a membership test and `==`
+can disagree about signed zero; the rule is stated in §8.2 of the plan. Nested
+values have no comparison kernel, so comparing a list or struct raises
+`Prism::DtypeError` naming the column instead of an Arrow error.
+
 **Boolean nulls are SQL/Polars Kleene logic.** `and`/`or` propagate only when the
 result is genuinely unknown, so `true & null` is `false`. Use `&`/`|` with
 parentheses or the precedence-safe `.and(...)`/`.or(...)` forms.

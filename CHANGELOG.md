@@ -106,6 +106,10 @@ All notable changes to this project are documented here. This project adheres to
   cells (a zero width renders only the header), and passes `width:`/`height:`/
   `dtypes:`/`focus:` through. `examples/viewer.cr` now uses it instead of its own
   rows/columns formatter.
+- `spec/prism/series_compare_spec.cr`, the `Series` comparison matrix:
+  dtype-unification pairs (checked against the expression), nulls, the total-order
+  float cases, the out-of-range literal fold on both sides, the nested refusal on
+  both surfaces, chunk misalignment and the length error.
 - `spec/prism/io/csv_inference_spec.cr`, the CSV inference matrix: integers
   (leading zeros, `-0`, overflow), floats, case-insensitive booleans, mixed
   columns, the text fallbacks (whitespace, underscores, `+2`, a precision-heavy
@@ -215,6 +219,14 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- `Series` comparisons do what the expression does. Two series unify to a
+  lossless common dtype (`Int32` against `Int64`, `Utf8` against `LargeUtf8`,
+  decimals at the wider scale) instead of requiring identical dtypes; an integer
+  literal the column's dtype cannot hold folds to a constant (`int32_series >
+  9e9` is false, not null); and a nested comparison raises `Prism::DtypeError`
+  naming the column instead of an Arrow "Nested comparison" error. Floats keep
+  arrow-rs' total order (`NaN == NaN`, `-0.0 != 0.0`), now documented alongside
+  the keyed operations that canonicalize both.
 - `read_csv` falls back to text for a date- or timestamp-shaped column whose
   window cannot be parsed (`2024-13-45`), instead of inferring the temporal dtype
   and failing the whole read. A supplied `schema:` still raises, because there
