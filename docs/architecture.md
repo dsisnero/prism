@@ -849,9 +849,13 @@ shape: (3, 3)
 └──────┴─────┴───┘
 ```
 
-It shares `Display.grid` with the plain renderer, so both show the same cells and
-truncation. Styling is opt-in because `to_s` must stay free of ANSI escapes —
-logs, pipes and specs consume it.
+It shares `Display.grid` with the plain renderer, so both show the same cells,
+escaping, truncation and head/tail window. The box is drawn by lipgloss, which
+measures terminal width, so a wide cell keeps its column aligned. Beyond sixteen
+headers the header row becomes the first data row (a table that wide has no
+readable header band), and a frame with no columns renders as its shape line
+alone, like `to_s`. Styling is opt-in because `to_s` must stay free of ANSI
+escapes — logs, pipes and specs consume it.
 
 For an interactive table, `require "prism/bubbles"` adds
 `DataFrame#to_bubbles_table`, which builds a `Bubbles::Table::Model` from the same

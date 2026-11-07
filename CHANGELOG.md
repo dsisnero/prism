@@ -106,6 +106,10 @@ All notable changes to this project are documented here. This project adheres to
   cells (a zero width renders only the header), and passes `width:`/`height:`/
   `dtypes:`/`focus:` through. `examples/viewer.cr` now uses it instead of its own
   rows/columns formatter.
+- `spec/prism/styled_spec.cr` gained the styled renderer's matrix: every border
+  (one display width per box line), wide-cell alignment, an escaped control
+  character, the shared window and truncation, the 16-vs-17 header fallback, a
+  header-only frame and the no-column shape.
 - `spec/prism/display_spec.cr` gained a display matrix: escaped newline/tab/CR/
   escape cells with a constant column separator, an escaped column name, the
   no-column shape-only render, container truncation, and the odd/even limit
@@ -193,6 +197,8 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- `to_styled` renders a frame with no columns as its shape line alone, matching
+  `to_s`, instead of drawing an empty 2x2 box under it.
 - `DataFrame#to_s` escapes control characters in cells and column names, so a
   value with an embedded newline (a quoted CSV field, for one), a tab, a
   carriage return or an escape sequence can no longer split a row, shift the

@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(830 examples, ~30 s warm). The table below is the only place that tracks status;
+(837 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -63,9 +63,9 @@ Parquet scan oracle, the Phase 47 lazy one-call aggregates over one shared rule,
 the Phase 48 join-coalesce fix, the Phase 49 IO option matrix (and the
 empty-frame CSV header), the Phase 50 join key dtype matrix (lossless numeric
 key widening), the Phase 51 display matrix, the Phase 52 `bubbles` table
-adapter, and the Phase 53 `cast(overflowing: true)` — Polars' `wrap_numerical` —
-on all four surfaces. Phases 0–53 are closed apart from the cosmetic local folder
-rename.
+adapter, the Phase 53 `cast(overflowing: true)` — Polars' `wrap_numerical` — on
+all four surfaces, and the Phase 54 styled-renderer matrix. Phases 0–54 are
+closed apart from the cosmetic local folder rename.
 
 **Dependencies verified against:** `arrow-cr` `4cea6a1` (bumped 2026-11-06 by a
 full `shards update` from `fab3c36`: 28 commits of `arrow-ord` comparison/sort
@@ -152,10 +152,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **830 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**832**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**834**, ~1 min); with both
-set the suite is **836**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **837 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**839**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**841**, ~1 min); with both
+set the suite is **843**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -168,8 +168,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–53 follow
-them, the last being `cast(overflowing: true)` (Phase 53).
+round-trip oracle and `2220ccf` the status-block record; phases 33–54 follow
+them, the last being the styled-renderer matrix (Phase 54).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -238,6 +238,7 @@ so a new feature starts from a clean tree.
 | 51 | Display matrix: cells escape control characters, containers truncate, odd limits favour the head | **done** |
 | 52 | `require "prism/bubbles"`: `DataFrame#to_bubbles_table`, and the viewer uses it | **done** |
 | 53 | `cast(overflowing: true)`: Polars' `wrap_numerical` on all four surfaces | **done** |
+| 54 | Styled-renderer matrix: every border, wide cells, the labelled fallback, no empty box | **done** |
 
 ---
 
@@ -3610,6 +3611,38 @@ tightening. The typed-frame view passes both modes through. Suite: 830 examples.
 - **A kernel's scope is a fallback policy.** Given a numeric-only kernel, the
   right answer for the other pairs is not an error but the existing rule, which
   is why `overflowable?` exists rather than a rescue around the call.
+
+### Phase 54 — the styled renderer under the matrix (done)
+
+The last display surface without a matrix. The probe rendered `to_styled` under
+every border (`normal`, `rounded`, `thick`, `double`, `hidden`, `block`), a wide
+(CJK) cell, an escaped control-character cell, `max_string`, `max_rows` at an odd
+limit, `max_cols`, a header-only frame, a no-column frame, and the >16-column
+path. Everything held — the box aligns by terminal width (lipgloss measures
+display width, so the `日本語` cell and its padding agree), the control character
+arrives escaped from the shared grid, the odd window gives its extra row to the
+head, and seventeen headers fall back to a labelled first data row — except one
+inconsistency: **a frame with no columns drew a 2×2 empty box** under the shape
+line, where the plain renderer (since Phase 51) prints the shape alone.
+
+`Styled.render` now returns the shape line early when the grid has no headers,
+and the matrix is pinned as specs: one display width per box line for each
+border, the CJK alignment, the escaped cell, the shared window/truncation, the
+16-vs-17 header fallback (a real header row carries the separator, the labelled
+one does not), the header-only frame and the no-column shape.
+
+**Acceptance:** `spec/prism/styled_spec.cr` grows a display matrix with those
+seven cases; the suite is 837 examples.
+
+**Notes carried forward:**
+
+- **The second renderer inherits the first one's fixes only where they share the
+  grid.** Escaping, truncation and the window split came for free; the *count of
+  lines* did not, because the box and the shape line are drawn separately. A
+  matrix per renderer is the cost of having two.
+- **An empty table is not an empty frame.** A header-only frame is a box with two
+  rows, which is right; a no-column frame has nothing to draw, which is a
+  different question and now gets a different answer.
 
 ## 13. Testing strategy
 

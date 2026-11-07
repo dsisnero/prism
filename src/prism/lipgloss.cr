@@ -31,6 +31,10 @@ module Prism
         max_string: max_string,
       )
 
+      # A frame has no zero-column shape beyond its count; an empty bordered box
+      # under the shape line would be noise. The plain renderer does the same.
+      return grid.shape if grid.headers.empty?
+
       table = Lipgloss::StyleTable::Table.new
         .border(border)
         .border_header(true)
