@@ -4,7 +4,12 @@ module Prism
   # Without an explicit `schema`, the schema is inferred from the first
   # `infer_rows` records (Polars' `infer_schema_length`). `infer_rows: 0` makes
   # every column a string, matching Polars' `infer_schema_length=0` — the safe
-  # choice for messy input, because nothing is guessed from the data.
+  # choice for messy input, because nothing is guessed from the data. A value
+  # outside the window that does not parse raises rather than becoming null.
+  #
+  # A leading UTF-8 byte-order mark is stripped, so the first column is
+  # reachable by name; `batch_size` bounds each output batch and must be
+  # positive.
   #
   # The all-string schema is built here rather than left to Arrow: `arrow-cr`'s
   # `infer_schema(bytes, 0)` is upstream-faithful and infers *no* types, so it
@@ -60,6 +65,12 @@ module Prism
     if infer_rows < 0
       raise ArgumentError.new("infer_rows must be >= 0 (got #{infer_rows})")
     end
+    if batch_size <= 0
+      raise ArgumentError.new("batch_size must be > 0 (got #{batch_size})")
+    end
+
+    # A byte-order mark is file metadata, not part of the first column's name.
+    bytes = without_bom(bytes)
 
     format = Arrow::Csv::Format.new
     format.with_header(header)
@@ -95,8 +106,13 @@ module Prism
   # reject it without saying which column), and the message points at the
   # formats that can carry them.
   #
-  # Everything else is written as text and comes back exactly when the same
-  # schema is supplied to `read_csv` — see `spec/prism/io/roundtrip_spec.cr`.
+  # Everything else is written as text and comes back when the same schema is
+  # supplied to `read_csv` — see `spec/prism/io/roundtrip_spec.cr`. One cell
+  # cannot survive: an empty string and a null are both an empty cell, so a real
+  # empty string reads back as null (Polars draws the same line).
+  #
+  # A frame with no batches (a header-only file, a slice past the end) still
+  # writes its header, so the columns are not lost.
   def self.write_csv(
     io : IO,
     frame : DataFrame,
@@ -106,7 +122,21 @@ module Prism
     ensure_csv_writable!(frame)
 
     writer = Arrow::Csv::WriterBuilder.new.with_header(header).build(io)
-    frame.each_batch { |batch| writer.write(batch) }
+    wrote = false
+    frame.each_batch do |batch|
+      writer.write(batch)
+      wrote = true
+    end
+
+    # A frame with no batches (a header-only file, a slice past the end) would
+    # otherwise write an empty file and lose its header and columns: the writer
+    # emits the header with the first batch, so hand it a zero-row one.
+    return if wrote || frame.schema.fields.empty?
+
+    columns = frame.schema.fields.map do |field|
+      Arrow.new_null_array(field.data_type, 0).as(Arrow::ArrayBase)
+    end
+    writer.write(Arrow::RecordBatch.try_new(frame.schema, columns))
   end
 
   # Writes a frame as CSV to a path.
@@ -124,6 +154,17 @@ module Prism
     File.open(path, "w") do |io|
       write_csv(io, frame, header: header)
     end
+  end
+
+  # Drops a leading UTF-8 byte-order mark.
+  #
+  # Arrow's decoder keeps it as text, so a BOM-prefixed header would make the
+  # first column unreachable by name (`df["a"]` would look for "\uFEFFa").
+  private def self.without_bom(bytes : Bytes) : Bytes
+    return bytes unless bytes.size >= 3
+    return bytes unless bytes[0] == 0xEF_u8 && bytes[1] == 0xBB_u8 && bytes[2] == 0xBF_u8
+
+    bytes[3..]
   end
 
   # Matches a supplied schema to the file by name.

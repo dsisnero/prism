@@ -239,8 +239,11 @@ value for a column falls back to string instead of a `Null` column — Polars
 infers `String` there too, and a `Null` column would read every later value as
 null. Writing refuses what has no faithful text form (binary, nested), which is
 what Polars' CSV serializer does with `datatype {dtype} cannot be written to
-CSV`; Prism's error names the column and points at Parquet or IPC. Parquet and
-IPC carry every dtype exactly, so a round-trip that matters belongs there.
+CSV`; Prism's error names the column and points at Parquet or IPC. An empty cell
+is null, so a real empty string does not survive a CSV round trip (Polars has
+the same rule), and a leading byte-order mark is stripped from the header where
+Arrow's decoder would leave it in the first column's name. Parquet and IPC carry
+every dtype exactly, so a round-trip that matters belongs there.
 
 **A CSV schema is matched by name.** Polars matches a supplied schema to the
 file's header by name, keeps the file's column order, and raises `SchemaMismatch`

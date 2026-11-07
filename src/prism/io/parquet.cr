@@ -56,6 +56,10 @@ module Prism
     limit : Int32?,
     offset : Int32?,
   ) : DataFrame
+    if batch_size <= 0
+      raise ArgumentError.new("batch_size must be > 0 (got #{batch_size})")
+    end
+
     builder = Parquet::Arrow::ParquetRecordBatchReaderBuilder.try_new(file)
     available = builder.schema.fields.map(&.name)
 
@@ -112,7 +116,9 @@ module Prism
   # Writes a frame to a Parquet file.
   #
   # Defaults follow Polars rather than the Parquet crate: zstd level 3 and page
-  # statistics on. `row_group_size` caps rows per row group.
+  # statistics on. `row_group_size` caps rows per row group. The writer options
+  # are resolved before the path is opened, so an invalid compression cannot
+  # truncate an existing file on its way out.
   def self.write_parquet(
     path : String,
     frame : DataFrame,
@@ -122,15 +128,16 @@ module Prism
     row_group_size : Int32? = nil,
     statistics : Bool = true,
   ) : Nil
+    # Resolve the writer options first: an invalid compression must not truncate
+    # an existing file on its way out (the same rule the CSV writer follows).
+    properties = parquet_properties(
+      compression,
+      compression_level,
+      row_group_size,
+      statistics,
+    )
     File.open(path, "w") do |io|
-      write_parquet(
-        io,
-        frame,
-        compression: compression,
-        compression_level: compression_level,
-        row_group_size: row_group_size,
-        statistics: statistics,
-      )
+      write_parquet_with(io, frame, properties)
     end
   end
 
@@ -148,12 +155,18 @@ module Prism
     row_group_size : Int32? = nil,
     statistics : Bool = true,
   ) : Nil
-    properties = parquet_properties(
-      compression,
-      compression_level,
-      row_group_size,
-      statistics,
+    write_parquet_with(
+      io,
+      frame,
+      parquet_properties(compression, compression_level, row_group_size, statistics),
     )
+  end
+
+  private def self.write_parquet_with(
+    io : IO,
+    frame : DataFrame,
+    properties : Parquet::File::Properties::WriterProperties,
+  ) : Nil
     writer = Parquet::Arrow::ArrowWriter.try_new(io, frame.schema, properties)
 
     # `close` writes the footer. It is skipped if a write raises, so a broken

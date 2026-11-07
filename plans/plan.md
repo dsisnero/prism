@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(779 examples, ~30 s warm). The table below is the only place that tracks status;
+(795 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -148,10 +148,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **779 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**781**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**783**, ~1 min); with both
-set the suite is **785**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **795 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**797**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**799**, ~1 min); with both
+set the suite is **801**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -164,8 +164,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–48 follow
-them, the last being the join coalesce fix (Phase 48).
+round-trip oracle and `2220ccf` the status-block record; phases 33–49 follow
+them, the last being the IO option matrix (Phase 49).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -229,6 +229,7 @@ so a new feature starts from a clean tree.
 | 46 | `LazyFrame#top_n`/`#with_row_index`, and the multi-row-group scan oracle | **done** |
 | 47 | Lazy one-call aggregates over the rule both `GroupBy` surfaces share | **done** |
 | 48 | Join coalescing drops the right key column, whatever the keys are called | **done** |
+| 49 | IO options round-trip; an empty frame keeps its CSV header; BOM and batch_size handled | **done** |
 
 ---
 
@@ -3385,6 +3386,53 @@ Suite: 779 examples.
   dropped and its values are only needed to fill the left key on the outer
   side; treating the name as the identity both kept the column and, in the
   payload case, deleted a column that was never a key.
+
+### Phase 49 — the IO option matrix, and three losses it found (done)
+
+The probe walked every option the readers and writers expose: the Parquet
+`compression` × level, `row_group_size`, `statistics: false`, the reader's
+`batch_size`; the CSV `header`, `delimiter`, `infer_rows` (0, partial, whole),
+`batch_size`, quoted newlines, CRLF; and IPC file vs stream. All of it
+round-trips. Three things did not:
+
+- **A frame with no batches wrote an empty CSV.** `write_csv` emitted the header
+  with its first batch, so a header-only file (`read_csv` of `"a,b
+"`), a slice
+  past the end or `filter(lit(false))` came back as a zero-column file — the
+  header and every column gone. Parquet and IPC kept the schema; CSV now writes
+  a zero-row batch to emit the header.
+- **A UTF-8 byte-order mark became part of the first column's name.** Arrow's
+  decoder keeps it as text, so `"﻿a"` was not reachable as `a`. `read_csv`
+  strips a leading BOM before inference and parsing.
+- **`batch_size: 0` (or negative) read zero rows silently** on all three readers.
+  It is now an `ArgumentError` naming the option, like `infer_rows` already was.
+
+And one ordering bug the matrix's own error test found: **`write_parquet(path,
+...)` truncated the file before validating its options**, so an invalid
+`compression` left a zero-byte file behind. The options are resolved first now,
+which is the rule the CSV writer already followed.
+
+The one CSV loss the matrix confirmed is inherent: an empty cell is null, so a
+real empty string does not survive a round trip (Polars draws the same line). It
+is pinned in `spec/prism/io/options_spec.cr` and stated in `read_csv`/`write_csv`
+and the Polars page instead of being fixed.
+
+**Acceptance:** `spec/prism/io/options_spec.cr` covers the matrix above, the
+no-batch header, the BOM, the empty-string rule, the `batch_size` and
+compression errors, and a no-batch IPC frame. The round-trip oracle's wording
+drops "exactly" for CSV, because the empty-string rule is a documented property
+of the format rather than a bug the oracle should claim away. Suite: 795
+examples.
+
+**Notes carried forward:**
+
+- **A writer that emits the schema with the first row loses it when there is no
+  row.** Any format whose header is written lazily needs the empty case
+  exercised; Parquet and IPC were already safe because their writers take the
+  schema up front.
+- **A probe that starts at the options ends at the errors.** The truncating write
+  was found by the test that checked an invalid compression, not by the happy
+  path — the options matrix and the error matrix are the same walk.
 
 ## 13. Testing strategy
 

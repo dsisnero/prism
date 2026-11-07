@@ -81,6 +81,11 @@ All notable changes to this project are documented here. This project adheres to
   `with_row_index` is a plan node (`Plan::WithRowIndex`) because a row's number
   depends on the rows before it — filters and windows are never moved across it,
   and projection pruning still reaches the scan.
+- `spec/prism/io/options_spec.cr`, the IO option matrix: every Parquet
+  compression, `row_group_size`, `statistics: false`, the reader's `batch_size`,
+  the CSV `header`/`delimiter`/`infer_rows`/`batch_size`, quoted newlines, CRLF,
+  IPC file and stream, the no-batch header, the BOM, and the one cell CSV cannot
+  carry (an empty string reads back as null).
 - `spec/prism/join_spec.cr` gained a join option matrix: eleven combinations
   (`how` × `on`/`left_on`-`right_on` × `coalesce` × `nulls_equal` × `suffix`)
   with both sides chunked, each compared with the unchunked join.
@@ -155,6 +160,16 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- `write_csv` writes the header for a frame with no batches (a header-only file,
+  a slice past the end, `filter(lit(false))`). It used to write an empty file, so
+  reading it back gave zero columns; Parquet and IPC already kept the schema.
+- `read_csv` strips a leading UTF-8 byte-order mark, so the first column is
+  reachable by name — Arrow's decoder kept it as part of `"\uFEFFa"`.
+- `read_csv`, `read_parquet` and `scan_parquet` reject a `batch_size` that is not
+  positive instead of silently reading zero rows.
+- `write_parquet(path, ...)` resolves its writer options before opening the path,
+  so an invalid `compression` no longer truncates an existing file on its way
+  out (the rule `write_csv` already followed).
 - Join coalescing drops the right **key** column when `left_on`/`right_on` name
   different columns — `join(left_on: "id", right_on: "rid")` used to keep `rid`
   in the output, because the check asked whether the right column's *name* was a

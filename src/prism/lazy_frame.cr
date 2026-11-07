@@ -475,6 +475,10 @@ module Prism
     *,
     batch_size : Int32 = DEFAULT_BATCH_SIZE,
   ) : LazyFrame
+    if batch_size <= 0
+      raise ArgumentError.new("batch_size must be > 0 (got #{batch_size})")
+    end
+
     LazyFrame.new(Plan::ScanParquet.open(path, batch_size: batch_size))
   end
 

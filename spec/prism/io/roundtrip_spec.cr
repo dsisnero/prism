@@ -3,9 +3,11 @@ require "../../spec_helper"
 include Prism::DSL
 
 # The IO surface's oracle: Parquet and IPC carry a frame exactly, and CSV — a
-# text format with inferred types — never changes a value even though it cannot
-# carry every dtype. Each matrix entry runs every format, so a dtype one writer
-# or reader mishandles fails here.
+# text format with inferred types — preserves the values the matrix carries even
+# though it cannot carry every dtype (an empty string and a null are the one cell
+# it cannot tell apart; `spec/prism/io/options_spec.cr` pins that). Each matrix
+# entry runs every format, so a dtype one writer or reader mishandles fails
+# here.
 private def parquet_round_trip(frame : Prism::DataFrame) : Prism::DataFrame
   io = IO::Memory.new
   Prism.write_parquet(io, frame)
@@ -118,7 +120,7 @@ describe "IO round-trip" do
     end
   end
 
-  it "round-trips CSV exactly when the schema is supplied" do
+  it "round-trips CSV when the schema is supplied" do
     SpecDtypes.columns.each do |(label, array)|
       next if (CSV_UNREADABLE + CSV_UNWRITABLE).includes?(label)
 
