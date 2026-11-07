@@ -106,6 +106,14 @@ All notable changes to this project are documented here. This project adheres to
   cells (a zero width renders only the header), and passes `width:`/`height:`/
   `dtypes:`/`focus:` through. `examples/viewer.cr` now uses it instead of its own
   rows/columns formatter.
+- `spec/prism/group_by_keys_spec.cr`, the `group_by` key matrix: every numeric
+  width signed and unsigned (`UInt64` above `Int64::MAX`, `Int64` extremes),
+  boolean, the string and binary layouts, `Date32`, `Time32`/`Time64`,
+  `Timestamp` (zoned and naive), `Duration`, `Decimal128`, intervals, dictionaries
+  whose logical order disagrees with their codes, list/large-list/fixed-size-list,
+  struct, map and all-null keys; chunked keys and chunked dictionaries, multi-key
+  frames mixing scalar and variable-length keys, all three `null_keys` policies,
+  sliced keys, discovery order at scale, and the missing-column message.
 - `spec/prism/series_compare_spec.cr`, the `Series` comparison matrix:
   dtype-unification pairs (checked against the expression), nulls, the total-order
   float cases, the out-of-range literal fold on both sides, the nested refusal on
@@ -219,6 +227,18 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- `LargeList` columns read again. `Values.extract` folded `List` and `LargeList`
+  into one branch that cast to `Arrow::ListArray` (the `GenericListArray(Int32)`
+  alias), so a `LargeList` column raised `TypeCastError` from `df["v"].to_a`,
+  `df.rows`, `df.row` and `each_row` — grouping, sorting and joining the same
+  column worked, only reading it did not. List view and large list view had the
+  same split and are fixed with it. `group_by` on a large-list key now returns
+  the key values like any other dtype.
+- `group_by` reports a missing column against the whole frame. Pruning ran before
+  the key was evaluated and shrank the column list first, so
+  `group_by("nope").aggregate(n: col("v").count)` said `available: v` and a
+  missing aggregate operand said `available: k`, hiding the columns the pruning
+  had removed; the message now matches `select`/`filter` and lists every column.
 - `Series` comparisons do what the expression does. Two series unify to a
   lossless common dtype (`Int32` against `Int64`, `Utf8` against `LargeUtf8`,
   decimals at the wider scale) instead of requiring identical dtypes; an integer

@@ -163,10 +163,25 @@ module Prism
     # (`count_all` over the key) prunes to the key columns; the degenerate case of
     # no columns at all keeps the frame, since `select` needs at least one.
     private def prune_columns(frame : DataFrame, aggregates : Hash(String, Expr)) : DataFrame
+      check_columns!(frame, aggregates)
       required = GroupBy.required_columns(@keys, aggregates, frame.column_names)
       return frame if required.empty? || required.size == frame.column_count
 
       frame.select(required.map { |name| Prism.col(name) })
+    end
+
+    # Rejects a name a key or an aggregate reads that the frame does not have.
+    #
+    # Pruning runs before evaluation, so without this the error would name the
+    # pruned frame's columns instead of the frame's — a missing key next to
+    # `col("v").count` reported `available: v` and hid the columns it pruned.
+    private def check_columns!(frame : DataFrame, aggregates : Hash(String, Expr)) : Nil
+      available = frame.column_names
+      (@keys + aggregates.values).each do |expr|
+        expr.columns.each do |name|
+          raise ColumnNotFound.new(name, available) unless available.includes?(name)
+        end
+      end
     end
 
     private def aggregation?(expr : Expr) : Bool

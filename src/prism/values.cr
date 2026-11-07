@@ -88,12 +88,16 @@ module Prism
       when .time64?                      then collect_time(source.as(Arrow::PrimitiveArray(Int64)))
       when .duration?                    then collect_duration(source.as(Arrow::PrimitiveArray(Int64)))
       when .interval?                    then collect_interval(source)
-      when .list?, .large_list?          then collect_list(source.as(Arrow::ListArray))
-      when .list_view?                   then collect_list(source.as(Arrow::ListViewArray))
-      when .large_list_view?             then collect_list(source.as(Arrow::LargeListViewArray))
-      when .fixed_size_list?             then collect_list(source.as(Arrow::FixedSizeListArray))
-      when .struct?                      then collect_struct(source.as(Arrow::StructArray))
-      when .map?                         then collect_map(source.as(Arrow::MapArray))
+        # A large list is `GenericListArray(Int64)`, not `GenericListArray(Int32)`,
+        # so each offset width needs its own cast; folding them into one branch
+        # made `LargeList` a `TypeCastError` rather than a list of values.
+      when .list?            then collect_list(source.as(Arrow::ListArray))
+      when .large_list?      then collect_list(source.as(Arrow::LargeListArray))
+      when .list_view?       then collect_list(source.as(Arrow::ListViewArray))
+      when .large_list_view? then collect_list(source.as(Arrow::LargeListViewArray))
+      when .fixed_size_list? then collect_list(source.as(Arrow::FixedSizeListArray))
+      when .struct?          then collect_struct(source.as(Arrow::StructArray))
+      when .map?             then collect_map(source.as(Arrow::MapArray))
       else
         raise UnsupportedOperation.new(
           "cannot materialize #{source.data_type} values; " \

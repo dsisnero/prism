@@ -65,6 +65,26 @@ describe "nested values" do
     ])
   end
 
+  it "materializes a large list like a list" do
+    # A large list is `GenericListArray(Int64)`; reading it used to raise a
+    # `TypeCastError` because every list kind cast to the `Int32` alias.
+    large = Arrow::LargeListArray.from_iter_primitive(Int64, [
+      [1_i64, 2_i64] of Int64?,
+      nil,
+      [3_i64] of Int64?,
+    ] of Array(Int64?)?).as(Arrow::ArrayBase)
+
+    Prism::Values.extract(large).should eq([
+      [1_i64.as(Prism::Value), 2_i64.as(Prism::Value)].as(Prism::Value),
+      nil.as(Prism::Value),
+      [3_i64.as(Prism::Value)].as(Prism::Value),
+    ])
+    Prism::Values.extract_at(large, 0).should eq(
+      [1_i64.as(Prism::Value), 2_i64.as(Prism::Value)].as(Prism::Value)
+    )
+    Prism.from_columns({items: large})["items"].to_a.size.should eq(3)
+  end
+
   it "materializes a struct as a field-ordered hash" do
     values = Prism::Values.extract(point_struct)
 

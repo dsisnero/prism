@@ -23,25 +23,25 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(879 examples, ~30 s warm). The table below is the only place that tracks status;
+(900 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
-**Current focus:** none — Phases 0–59 are closed and nothing is queued. The next
-unit of work is a new phase chosen from item 3 (the next probe: the `group_by`
-key matrix).
+**Current focus:** none — Phases 0–60 are closed and nothing is queued. The next
+unit of work is a new phase chosen from item 3 (the next probe: the `Values`
+materialization matrix).
 
 **State:** `0.2.0` is released — tagged `v0.2.0` on 2026-11-03, re-pointed the
 same day at the commit that carries Phase 26 (`is_in`,
 `read_csv(infer_rows: 0)`) because those closed two gaps a consumer was tracking
-and the tag had not left the machine. Everything since is **Phases 27–59**, on
+and the tag had not left the machine. Everything since is **Phases 27–60**, on
 `main` and unreleased: the oracles and fixes for the sort engine, `concat`,
 unique names, `fill_null`, nullability and casts, the IO round trip and option
 matrix, the expression layer over `arrow-cr`'s kernels, the `Series` verbs and
 statistical aggregates, typed-frame parity, lazy parity (`top_n`,
 `with_row_index`, one-call aggregates), the join key dtypes and the coalesce
 rule, `cast(overflowing: true)`, the display work (plain, styled, `bubbles`), the
-error-context matrix and the CSV reader/inference fixes. The phase table below is
-the record; no phase is open.
+error-context matrix, the CSV reader/inference fixes, and the `Series`/`group_by`
+matrices. The phase table below is the record; no phase is open.
 
 **Dependencies verified against:** `arrow-cr` `4cea6a1` (bumped 2026-11-06 by a
 full `shards update` from `fab3c36`: 28 commits of `arrow-ord` comparison/sort
@@ -99,16 +99,17 @@ gitignored, so this line is the record of what the suite below was run against.
 
 3. **A new Prism phase starts from a probe.** One screen of calls across a
    surface the oracles do not reach has found something in most phases since 27;
-   Phases 48–59 alone turned up the join coalesce rule, the join-key dtype gap,
+   Phases 48–60 alone turned up the join coalesce rule, the join-key dtype gap,
    the display grid break, the typed-frame verb surface, a column-less `hstack`,
-   the no-op `fill_null`, the invalid-date read and the three `Series` comparison
-   gaps. Each probe leaves its matrix behind (`multi_batch_spec`, `scan_spec`, the
-   display, combine, fill_null, csv_inference, series_compare, error_context and
-   bubbles specs), so a later change fails a spec instead of a downstream query.
-   **Next oracle: the `group_by` key matrix** — keys of every dtype (numeric
-   widths, boolean, the string layouts, temporal, decimal, dictionary, list,
-   struct) with nulls and chunking, since `group_by` shares `RowKeys` with joins
-   but has its own partition and per-group aggregation path.
+   the no-op `fill_null`, the invalid-date read, the three `Series` comparison
+   gaps, the `LargeList` materialization crash and the pruned `group_by` error
+   context. Each probe leaves its matrix behind (`multi_batch_spec`, `scan_spec`,
+   the display, combine, fill_null, csv_inference, series_compare, group_by_keys,
+   error_context and bubbles specs), so a later change fails a spec instead of a
+   downstream query. **Next oracle: the `Values` materialization matrix** — every
+   dtype through `Series#to_a`, `DataFrame#rows`/`#row`/`#each_row` and display,
+   since the `LargeList` crash was one branch of that switch and the switch has
+   more (float16, date64, decimal32/64/256, run-end encoded) that nothing reads.
 
 4. **`0.2.1` waits for a consumer.** `0.2.0` is tagged; Phases 27–59 are
    unreleased and the changelog's `[Unreleased]` section already describes them
@@ -125,10 +126,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **879 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**881**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**883**, ~1 min); with both
-set the suite is **885**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **900 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**902**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**904**, ~1 min); with both
+set the suite is **906**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -141,8 +142,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–59 follow
-them, the last being the `Series` comparison matrix (Phase 59).
+round-trip oracle and `2220ccf` the status-block record; phases 33–60 follow
+them, the last being the `group_by` key matrix (Phase 60).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -217,6 +218,7 @@ so a new feature starts from a clean tree.
 | 57 | `fill_null` matrix: the three forms, flags, chunk carry, and the no-op fill | **done** |
 | 58 | CSV inference matrix: value shapes, and a date shape that cannot parse reads as text | **done** |
 | 59 | `Series` comparison matrix: dtype unification, the literal fold, and nested refusal | **done** |
+| 60 | `group_by` key matrix: every dtype, chunking and null policy; plus the `LargeList` read crash | **done** |
 
 ---
 
@@ -3831,6 +3833,58 @@ Suite: 879 examples.
 - **Total order is a kernel contract, not IEEE.** `NaN == NaN` surprises anyone
   who expects `==`; the docs say which operations use the kernel and which
   canonicalize, so the disagreement is a stated rule instead of a discovery.
+
+### Phase 60 — the `group_by` key matrix (done)
+
+The probe grouped one key dtype at a time — numeric widths signed and unsigned,
+boolean, the string layouts (`Utf8`, `LargeUtf8`, `Utf8View`), the binary layouts
+(`Binary`, `LargeBinary`, `BinaryView`, `FixedSizeBinary`), `Date32`, `Time32`/
+`Time64`, `Timestamp` with and without a zone, `Duration`, `Decimal128`,
+year-month interval, dictionary (string and numeric, logical order disagreeing
+with the codes), `List`, `LargeList`, `FixedSizeList`, `Struct`, `Map`, and the
+null type — then the shapes that take other paths: chunked keys, chunked
+dictionaries that disagree on their values, multi-key frames mixing scalar and
+variable-length keys, all three `null_keys` policies, sliced keys, extreme values
+(`UInt64` above `Int64::MAX`, `Int64` extremes, negative decimals/timestamps/
+durations, empty string vs null) and a 5 000-row discovery-order check.
+
+The grouping itself held everywhere, including the places it should: dictionary
+keys sort by value (like `sort_by`, not by physical code), `-0.0`/`0.0` and every
+NaN share a group, a null key is one group, and chunk boundaries never reach the
+result. Two things did not:
+
+- **`LargeList` columns could not be read at all.** `Prism::Values.extract`
+  switched on `list?` *and* `large_list?` into one branch that cast to
+  `Arrow::ListArray` (the `GenericListArray(Int32)` alias), so a
+  `GenericListArray(Int64)` raised `TypeCastError` — from `Series#to_a`,
+  `DataFrame#rows`, `#row`, `#each_row`, and therefore from `group_by` on a
+  large-list key. `list_view`/`large_list_view` had the same latent split. Each
+  offset width now has its own branch; the crash was at the materialization
+  edge, not in `RowKeys`, which is why `distinct`, `join` and `sort_by` on the
+  same column already worked.
+- **`group_by` named the pruned frame's columns in `ColumnNotFound`.** Pruning
+  (`required_columns`) runs before the key is evaluated and keeps only names the
+  frame has, so `group_by("nope").aggregate(n: col("v").count)` reported
+  `available: v` while the frame also had `k`; a missing aggregate operand
+  reported `available: k` in a three-column frame. `prune_columns` now checks the
+  names keys and aggregates read against the full frame first, so the message
+  matches `select`/`filter`'s.
+
+**Acceptance:** `spec/prism/group_by_keys_spec.cr` is the matrix above, and
+`spec/prism/nested_spec.cr` pins large-list extraction through
+`Values.extract`/`extract_at`/`Series#to_a`. Suite: 900 examples.
+
+**Notes carried forward:**
+
+- **A `when` branch that covers two kinds can hide a width.** `list?` and
+  `large_list?` differ only in offset width, which is exactly what a single `as`
+  to the `Int32` alias erases; the crash was invisible to type checking (the
+  branch is dynamically typed at the cast) and only the non-default kind exposed
+  it. Keep one branch per concrete array class.
+- **Pruning changes what an error can see.** Any pass that narrows a frame before
+  evaluation must validate the full schema first, or the "available:" list
+  describes the working set instead of the frame. Phase 55's error-context matrix
+  covers the message shape; this phase closed the one path that changed the list.
 
 ## 13. Testing strategy
 
