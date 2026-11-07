@@ -6,8 +6,8 @@
 # loop, `bubbles` provides the table viewport, `ultraviolet` the terminal.
 # Keys: arrows / page up / page down scroll, `q` or ctrl+c quits.
 require "../src/prism"
+require "../src/prism/bubbles"
 require "bubbletea"
-require "bubbles"
 require "ultraviolet"
 
 include Prism::DSL
@@ -26,29 +26,6 @@ def sales : Prism::DataFrame
   })
 end
 
-def cell(value : Prism::Value) : String
-  case value
-  when Nil     then "null"
-  when Float64 then value.round(2).to_s
-  else              value.to_s
-  end
-end
-
-# One array of strings per row, straight out of the columns.
-def table_rows(frame : Prism::DataFrame) : Array(Bubbles::Table::Row)
-  columns = frame.column_names.map { |name| frame[name].to_a }
-  Array(Bubbles::Table::Row).new(frame.row_count.to_i) do |row|
-    columns.map { |values| cell(values[row]) }
-  end
-end
-
-def table_columns(frame : Prism::DataFrame) : Array(Bubbles::Table::Column)
-  frame.column_names.map do |name|
-    width = Math.max(name.size, 12)
-    Bubbles::Table::Column.new(title: name, width: width)
-  end
-end
-
 class Viewer
   include Bubbletea::Model
 
@@ -56,12 +33,9 @@ class Viewer
 
   def initialize(frame : Prism::DataFrame)
     @title = "Prism viewer — #{frame.row_count} rows, #{frame.column_names.size} columns"
-    @table = Bubbles::Table.new(
-      Bubbles::Table.with_columns(table_columns(frame)),
-      Bubbles::Table.with_rows(table_rows(frame)),
-      Bubbles::Table.with_height(18),
-      Bubbles::Table.with_focused(true),
-    )
+    # The adapter sizes the viewport from the cells (a zero width would render
+    # only the header) and formats them exactly like `DataFrame#to_s`.
+    @table = frame.to_bubbles_table(dtypes: true, height: 18)
   end
 
   def init : Bubbletea::Cmd?

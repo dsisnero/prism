@@ -853,6 +853,15 @@ It shares `Display.grid` with the plain renderer, so both show the same cells an
 truncation. Styling is opt-in because `to_s` must stay free of ANSI escapes —
 logs, pipes and specs consume it.
 
+For an interactive table, `require "prism/bubbles"` adds
+`DataFrame#to_bubbles_table`, which builds a `Bubbles::Table::Model` from the same
+grid: every row (the widget's viewport scrolls, so nothing is windowed), the
+cells formatted and escaped exactly like `to_s`, and column widths measured with
+`Ansi.string_width` — the widget pads and truncates by terminal width, so a wide
+character counts as two columns and lines up. The adapter sets the viewport
+width from the cells, because a `Bubbles::Table` with a zero width renders its
+header and nothing else. `examples/viewer.cr` is the worked example.
+
 ## Typed schemas
 
 ```crystal

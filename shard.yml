@@ -30,7 +30,8 @@ development_dependencies:
   # shard name; the sibling `../lipgloss` is at the same commit.
   lipgloss:
     github: dsisnero/lipgloss
-  # Examples only: the interactive viewer (examples/viewer.cr).
+  # Optional: `require "prism/bubbles"` (interactive table models) and the
+  # viewer example (examples/viewer.cr).
   bubbletea:
     github: dsisnero/bubbletea.cr
   bubbles:

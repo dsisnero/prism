@@ -88,6 +88,15 @@ All notable changes to this project are documented here. This project adheres to
   `with_row_index` is a plan node (`Plan::WithRowIndex`) because a row's number
   depends on the rows before it — filters and windows are never moved across it,
   and projection pruning still reaches the scan.
+- `require "prism/bubbles"` adds `DataFrame#to_bubbles_table` and
+  `Prism::BubblesTable.build`: an interactive `Bubbles::Table` model over a frame,
+  opt-in like `prism/lipgloss`. It feeds the widget the same `Display.grid` cells
+  (escaped, `null`, `max_string`, the `max_cols` window) but keeps every row for
+  the viewport to scroll, measures column widths by terminal display width
+  (`Ansi.string_width`) so wide characters line up, sizes the viewport from the
+  cells (a zero width renders only the header), and passes `width:`/`height:`/
+  `dtypes:`/`focus:` through. `examples/viewer.cr` now uses it instead of its own
+  rows/columns formatter.
 - `spec/prism/display_spec.cr` gained a display matrix: escaped newline/tab/CR/
   escape cells with a constant column separator, an escaped column name, the
   no-column shape-only render, container truncation, and the odd/even limit

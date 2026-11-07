@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(808 examples, ~30 s warm). The table below is the only place that tracks status;
+(819 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -148,10 +148,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **808 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**810**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**812**, ~1 min); with both
-set the suite is **814**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **819 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**821**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**823**, ~1 min); with both
+set the suite is **825**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -164,8 +164,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–51 follow
-them, the last being the display matrix (Phase 51).
+round-trip oracle and `2220ccf` the status-block record; phases 33–52 follow
+them, the last being the `bubbles` table adapter (Phase 52).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -232,6 +232,7 @@ so a new feature starts from a clean tree.
 | 49 | IO options round-trip; an empty frame keeps its CSV header; BOM and batch_size handled | **done** |
 | 50 | Join keys match through a lossless numeric common dtype; the key dtype matrix | **done** |
 | 51 | Display matrix: cells escape control characters, containers truncate, odd limits favour the head | **done** |
+| 52 | `require "prism/bubbles"`: `DataFrame#to_bubbles_table`, and the viewer uses it | **done** |
 
 ---
 
@@ -3519,6 +3520,48 @@ even split it must preserve. Suite: 808 examples.
   `max_string` as "per string cell" was true and still wrong: a container cell
   could be arbitrarily wide. The limit now applies to whatever the cell
   materializes to.
+
+### Phase 52 — an interactive table from `bubbles` (done)
+
+The owner pointed at `dsisnero/bubbles`, which ships a table widget; it was
+already a development dependency for `examples/viewer.cr`, which built the model
+by hand. The probe rendered the widget directly and found two things that made an
+adapter worthwhile:
+
+- **A zero viewport width renders the header and nothing else.** The example
+  never set a width, so the "interactive viewer" showed column titles and no
+  rows. The adapter sizes the viewport from the cells.
+- **The widget pads and truncates by terminal display width** (`lipgloss`/
+  `Ansi`), where the text renderers count characters. A wide cell therefore lines
+  up in the widget, but only if the column width is measured the same way.
+
+`require "prism/bubbles"` now adds `Prism::BubblesTable.build(frame, ...)` and
+`DataFrame#to_bubbles_table`, opt-in exactly like `prism/lipgloss` (nothing in
+`require "prism"` or `to_s` touches the dependency). It builds the model from
+`Display.grid`, so the widget shows what `to_s` shows — escaped control
+characters, `null`, `max_string` truncation, the `max_cols` window with its
+ellipsis column — while keeping **every** row (the viewport scrolls, so a
+head/tail window would hide reachable data). Column widths use
+`Ansi.string_width`, the viewport width defaults to the cells plus the widget's
+cell padding, and `height:`, `width:`, `dtypes:` and `focus:` pass through.
+`examples/viewer.cr` is now a three-line use of it instead of hand-rolled rows,
+columns and a `cell` formatter.
+
+**Acceptance:** `spec/prism/bubbles_table_spec.cr` pins the column titles and
+display widths (a six-column-wide `日本語` cell), the viewport size (so rows
+render at all), every row present for a 30-row frame, the cell formatting and
+escaping shared with `to_s`, `max_string`, `dtypes: true`, the `max_cols`
+window, `focus: false`, an empty frame, and the `DataFrame` method. Suite: 819
+examples.
+
+**Notes carried forward:**
+
+- **A widget is a consumer of the grid, not a second renderer.** Everything that
+  decides what a cell says stays in `Display`; the adapter only measures and
+  lays out, which is why the escaping and truncation fixes apply to it for free.
+- **Width has two meanings.** Character count is what a text table can do;
+  terminal columns are what a styled widget must do. Both measure, neither
+  converts, and the docs say which is which.
 
 ## 13. Testing strategy
 
