@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(802 examples, ~30 s warm). The table below is the only place that tracks status;
+(808 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -148,10 +148,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **802 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**804**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**806**, ~1 min); with both
-set the suite is **808**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **808 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**810**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**812**, ~1 min); with both
+set the suite is **814**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -164,8 +164,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–50 follow
-them, the last being the join key dtype matrix (Phase 50).
+round-trip oracle and `2220ccf` the status-block record; phases 33–51 follow
+them, the last being the display matrix (Phase 51).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -231,6 +231,7 @@ so a new feature starts from a clean tree.
 | 48 | Join coalescing drops the right key column, whatever the keys are called | **done** |
 | 49 | IO options round-trip; an empty frame keeps its CSV header; BOM and batch_size handled | **done** |
 | 50 | Join keys match through a lossless numeric common dtype; the key dtype matrix | **done** |
+| 51 | Display matrix: cells escape control characters, containers truncate, odd limits favour the head | **done** |
 
 ---
 
@@ -3475,6 +3476,49 @@ refusals, and lazy/eager parity. Suite: 802 examples.
 - **An output dtype is a promise about the next operation.** Keeping the left
   key's dtype means a coalesced outer join must prove the right key fits it;
   widening the output instead would silently change the caller's schema.
+
+### Phase 51 — the display matrix, and a cell that could break the grid (done)
+
+The probe rendered frames at every limit: `max_rows` 1/2/3/exact/more,
+`max_cols` 1/2/3/4, `max_string` 4/6/30 and exact-length strings, wide and
+combining characters, empty and null cells, nested lists/structs, and the
+degenerate 0-row and 0-column shapes. Four things did not hold:
+
+- **A cell could break the grid.** A string containing a newline split its row
+  across lines (every other column misaligned under the halves), a carriage
+  return reset the line, a tab shifted the columns, and an escape sequence
+  reached the terminal. Prism's own CSV reader produces such values from quoted
+  fields, so this was reachable from a normal pipeline. Cells (and column
+  names) now escape control characters (`\n`, `\t`, `\r`, `\u{1b}`), and the
+  widths are computed on the escaped text.
+- **A frame with no columns printed two blank lines** under the shape. It now
+  renders as the shape alone.
+- **Nested containers ignored `max_string`.** A twelve-element list rendered in
+  full, so the "30 characters per cell" promise only covered strings. A
+  container is truncated like a string now, empty and null cells unaffected.
+- **An odd limit gave its extra slot to the tail**, so `max_rows: 1` showed the
+  *last* row and nothing from the head. The extra slot goes to the head; even
+  limits are unchanged.
+
+The module doc also claimed `ljust` "measures bytes" — it pads by characters,
+which is why wide (CJK) characters drift by terminal column. The docs now say
+so, and that the ASCII layout is a deliberate limit rather than a bug.
+
+**Acceptance:** `spec/prism/display_spec.cr` gains a display matrix: escaped
+newline/tab/CR/escape cells with a constant `|` position across rows, an escaped
+column name, the 0-column shape-only render, a truncated container (with `[]`
+and `null` untouched), the head-biased odd limit for rows and columns, and the
+even split it must preserve. Suite: 808 examples.
+
+**Notes carried forward:**
+
+- **A text table's content is untrusted input.** The escaping belongs where the
+  cell text is produced, not in a later pass, because the width calculation has
+  to see the same string the terminal will.
+- **A cell limit is a width promise for every cell kind.** Documenting
+  `max_string` as "per string cell" was true and still wrong: a container cell
+  could be arbitrarily wide. The limit now applies to whatever the cell
+  materializes to.
 
 ## 13. Testing strategy
 

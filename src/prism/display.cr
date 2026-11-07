@@ -6,8 +6,11 @@ module Prism
   # ellipsis between them, so a wide frame stays readable without losing the
   # shape.
   #
-  # The layout is plain ASCII on purpose: `ljust` measures bytes and slicing a
-  # wide string would misalign the table, so no box-drawing characters are used.
+  # The layout is plain ASCII on purpose: `ljust` pads by **characters**, so a
+  # wide (CJK) or combining character still takes one slot and the table can
+  # drift by terminal column; box-drawing characters would have the same problem.
+  # Cells escape control characters (`\n`, `\t`, `\r`, `\u{1b}`), so a value
+  # read from a CSV with an embedded newline cannot break the grid.
   module Display
     extend self
 
@@ -62,6 +65,10 @@ module Prism
         max_string: max_string,
       )
 
+      # A frame has no zero-column shape beyond its count, and an empty header
+      # row would print blank lines under the shape.
+      return grid.shape if grid.headers.empty?
+
       widths = grid.headers.map_with_index do |header, position|
         cell_width = grid.rows.max_of?(&.[position].size) || 0
         [header.size, grid.dtypes[position].size, cell_width].max
@@ -96,7 +103,7 @@ module Prism
 
       headers = columns.map do |position|
         if index = position
-          names[index]
+          escape_control(names[index])
         else
           ELLIPSIS
         end
@@ -170,22 +177,50 @@ module Prism
     # ambiguous, so strings are quoted one level down.
     private def format_value(value : Value, max_string : Int32, nested : Bool = false) : String
       case value
-      when Nil    then "null"
-      when String then nested ? %("#{truncate(value, max_string)}") : truncate(value, max_string)
-      when Bytes  then truncate(value.hexstring, max_string)
+      when Nil then "null"
+      when String
+        text = escape_control(value)
+        nested ? %("#{truncate(text, max_string)}") : truncate(text, max_string)
+      when Bytes then truncate(value.hexstring, max_string)
       when Arrow::IntervalValue
         interval_text(value)
       when Array
-        "[" + value.map { |item| format_value(item, max_string, true) }.join(", ") + "]"
+        text = "[" + value.map { |item| format_value(item, max_string, true) }.join(", ") + "]"
+        truncate(text, max_string)
       when Hash(String, Value)
         pairs = value.map { |key, item| "#{key}: #{format_value(item, max_string, true)}" }
-        "{" + pairs.join(", ") + "}"
+        truncate("{" + pairs.join(", ") + "}", max_string)
       when Hash(Value, Value)
         pairs = value.map do |key, item|
           "#{format_value(key, max_string, true)}: #{format_value(item, max_string, true)}"
         end
-        "{" + pairs.join(", ") + "}"
+        truncate("{" + pairs.join(", ") + "}", max_string)
       else value.to_s
+      end
+    end
+
+    # Renders control characters as their escape sequences.
+    #
+    # A newline would split a row across lines, a carriage return would reset the
+    # line, and an escape sequence would reach the terminal; none of them belong
+    # in a cell. The common path returns the same string without allocating.
+    private def escape_control(text : String) : String
+      return text unless text.each_char.any?(&.control?)
+
+      String.build do |io|
+        text.each_char do |char|
+          case char
+          when '\n' then io << "\\n"
+          when '\r' then io << "\\r"
+          when '\t' then io << "\\t"
+          else
+            if char.control?
+              io << "\\u{" << char.ord.to_s(16) << "}"
+            else
+              io << char
+            end
+          end
+        end
       end
     end
 
@@ -245,7 +280,7 @@ module Prism
         return selected
       end
 
-      head = max_cols // 2
+      head = (max_cols + 1) // 2
       tail = max_cols - head
       (0...head).each { |index| selected << index.to_i32 }
       selected << nil
@@ -261,7 +296,9 @@ module Prism
         return selected
       end
 
-      head = max_rows // 2
+      # The extra row of an odd limit goes to the head: the first rows are what
+      # a reader looks for, and the shape line already gives the total.
+      head = (max_rows + 1) // 2
       tail = max_rows - head
       (0...head).each { |index| selected << index.to_i32 }
       selected << nil

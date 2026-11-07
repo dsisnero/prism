@@ -90,6 +90,87 @@ describe Prism::Display do
     end
   end
 
+  describe "display matrix" do
+    it "escapes control characters so a cell cannot break the grid" do
+      frame = Prism.from_columns({
+        "s" => Arrow::StringArray.from_values(["a\nb", "c\td", "e\rf", "g\u{1b}[31mh", "ok"]),
+        "n" => Arrow::Int64Array.from_values([1_i64, 2_i64, 3_i64, 4_i64, 5_i64]),
+      })
+
+      rendered = frame.to_s
+      lines = rendered.lines
+
+      # shape + header + separator + dtypes + one line per row
+      lines.size.should eq(9)
+      lines[4].should contain("a\\nb")
+      lines[5].should contain("c\\td")
+      lines[6].should contain("e\\rf")
+      lines[7].should contain("g\\u{1b}[31mh")
+      # Every row keeps the same width, so the numeric column stays aligned.
+      lines[4..8].map { |line| line.index("|") }.uniq.size.should eq(1)
+    end
+
+    it "escapes a control character in a column name" do
+      frame = Prism.from_columns({
+        "a\nb" => Arrow::Int64Array.from_values([1_i64]),
+      })
+
+      rendered = frame.to_s
+      rendered.lines.size.should eq(5)
+      rendered.lines[1].should contain("a\\nb")
+    end
+
+    it "renders a frame with no columns as its shape alone" do
+      frame = Prism::DataFrame.new(Arrow::Schema.new([] of Arrow::Field), [] of Arrow::RecordBatch)
+
+      frame.to_s.should eq("shape: (0, 0)")
+    end
+
+    it "truncates a nested container like a string cell" do
+      frame = Prism.from_columns({
+        "l" => Arrow::ListArray.from_iter_primitive(
+          Int64, [(0...12).map(&.to_i64), [] of Int64, nil],
+        ).as(Arrow::ArrayBase),
+      })
+
+      rendered = frame.to_s(max_string: 10)
+
+      rendered.should contain("[0, 1, ...")
+      rendered.should_not contain("11]")
+      rendered.lines.each { |line| line.size.should be <= 60 }
+      # An empty list and a null still render as they are.
+      rendered.should contain("[]")
+      rendered.should contain("null")
+    end
+
+    it "gives the extra row or column to the head on an odd limit" do
+      rows = Prism.from_columns({
+        "n" => Arrow::Int64Array.from_values((0_i64...8_i64).to_a),
+      })
+      single = rows.to_s(max_rows: 1).lines
+      single.size.should eq(6) # shape + header + separator + dtypes + head + ellipsis
+      single[4].strip.should eq("0")
+      single[5].should contain("...")
+
+      columns = {} of String => Arrow::ArrayBase
+      6.times { |i| columns["c#{i}"] = Arrow::Int64Array.from_values([i.to_i64]) }
+      header = Prism.from_columns(columns).to_s(max_cols: 1).lines[1]
+      header.should contain("c0")
+      header.should contain("...")
+    end
+
+    it "leaves even limits split evenly, as before" do
+      rows = Prism.from_columns({
+        "n" => Arrow::Int64Array.from_values((0_i64...20_i64).to_a),
+      })
+
+      lines = rows.to_s(max_rows: 6).lines
+      lines.size.should eq(11)
+      lines[4].strip.should eq("0")
+      lines[8].strip.should eq("17")
+    end
+  end
+
   describe "value formatting" do
     it "renders booleans, floats, NaN and infinity without ambiguity" do
       frame = Prism.from_columns({

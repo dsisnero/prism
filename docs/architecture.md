@@ -817,14 +817,19 @@ east   | 10.0  | 1   | a very long note that shoul...
 west   | 20.5  | 2   | short
 ```
 
-Defaults follow Polars: 10 rows, 8 columns, 30 characters per string cell.
-Larger frames keep `max/2` rows (or columns) from each end with an ellipsis
-between them, so the shape stays readable. `to_s(max_rows:, max_cols:,
-max_string:)` overrides them.
+Defaults follow Polars: 10 rows, 8 columns, 30 characters per cell — strings and
+nested containers both. Larger frames keep `max/2` rows (or columns) from each
+end with an ellipsis between them; an odd limit gives the extra slot to the head,
+because the first rows are what a reader looks for and the shape line already
+gives the total. `to_s(max_rows:, max_cols:, max_string:)` overrides them.
 
-Plain ASCII is deliberate: `ljust` pads by bytes, so box-drawing characters would
-misalign beside any non-ASCII value. Nulls render as `null`, and floats use
-Crystal's formatting (`NaN`, `Infinity`).
+Plain ASCII is deliberate: `ljust` pads by characters, so a wide (CJK) or
+combining character still takes one slot and the table can drift by terminal
+column; box-drawing characters would inherit the same problem. Cells escape
+control characters (`\n`, `\t`, `\r`, `\u{1b}`) so a value read from a CSV with
+an embedded newline cannot break the grid, and a frame with no columns renders as
+its shape line alone. Nulls render as `null`, and floats use Crystal's formatting
+(`NaN`, `Infinity`).
 
 For CLI output there is an optional bordered renderer:
 

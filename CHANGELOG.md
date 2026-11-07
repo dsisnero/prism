@@ -88,6 +88,10 @@ All notable changes to this project are documented here. This project adheres to
   `with_row_index` is a plan node (`Plan::WithRowIndex`) because a row's number
   depends on the rows before it — filters and windows are never moved across it,
   and projection pruning still reaches the scan.
+- `spec/prism/display_spec.cr` gained a display matrix: escaped newline/tab/CR/
+  escape cells with a constant column separator, an escaped column name, the
+  no-column shape-only render, container truncation, and the odd/even limit
+  split.
 - `spec/prism/io/options_spec.cr`, the IO option matrix: every Parquet
   compression, `row_group_size`, `statistics: false`, the reader's `batch_size`,
   the CSV `header`/`delimiter`/`infer_rows`/`batch_size`, quoted newlines, CRLF,
@@ -171,6 +175,16 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- `DataFrame#to_s` escapes control characters in cells and column names, so a
+  value with an embedded newline (a quoted CSV field, for one), a tab, a
+  carriage return or an escape sequence can no longer split a row, shift the
+  columns, or reach the terminal. Widths are computed on the escaped text.
+- `to_s` renders a frame with no columns as its shape line instead of two blank
+  lines, and truncates nested containers with `max_string` (an empty list still
+  renders `[]`, a null `null`).
+- `to_s` gives an odd `max_rows`/`max_cols` extra slot to the **head**: with
+  `max_rows: 1` the first row is shown instead of the last. Even limits are
+  unchanged.
 - `write_csv` writes the header for a frame with no batches (a header-only file,
   a slice past the end, `filter(lit(false))`). It used to write an empty file, so
   reading it back gave zero columns; Parquet and IPC already kept the schema.
