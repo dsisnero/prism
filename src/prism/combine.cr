@@ -104,6 +104,10 @@ module Prism
       schema = Arrow::Schema.new(
         @schema.fields.to_a + right_batch.schema.fields.to_a
       )
+      # A record batch needs a column or an explicit row count, and a frame made
+      # of two column-less frames has neither; it is the empty frame.
+      return DataFrame.new(schema, [] of Arrow::RecordBatch) if schema.fields.empty?
+
       batch = Arrow::RecordBatch.try_new(schema, to_arrow.columns + right_batch.columns)
 
       DataFrame.new(schema, [batch])

@@ -106,6 +106,10 @@ All notable changes to this project are documented here. This project adheres to
   cells (a zero width renders only the header), and passes `width:`/`height:`/
   `dtypes:`/`focus:` through. `examples/viewer.cr` now uses it instead of its own
   rows/columns formatter.
+- `spec/prism/combine_spec.cr`, the `concat`/`hstack` matrix: chunk collapse,
+  zero-row seeds in both directions, the all-empty schema rule, nullability
+  mismatches, the column/dtype diagnostics, column-less frames, and `hstack`'s
+  per-side nullability, row-count and duplicate-name errors.
 - `spec/prism/error_context_spec.cr`, the error-context matrix: sixteen
   missing-column paths, duplicate/reserved names, dtype errors (including the
   ones fixed above), mask lengths, aggregation/schema/writer errors and a typed
@@ -201,6 +205,9 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- `hstack` of two column-less frames returns the empty frame instead of asking
+  Arrow for a record batch with no columns (`ArrowError: must either specify a
+  row count or at least one column`).
 - error messages name what failed on the paths that did not: `filter(expr)` with a
   non-boolean predicate (eager and lazy, now validated at call/plan time) names
   the column, `if_else`'s condition names itself, lazy `select` and

@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-06.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(844 examples, ~30 s warm). The table below is the only place that tracks status;
+(856 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -64,9 +64,9 @@ the Phase 48 join-coalesce fix, the Phase 49 IO option matrix (and the
 empty-frame CSV header), the Phase 50 join key dtype matrix (lossless numeric
 key widening), the Phase 51 display matrix, the Phase 52 `bubbles` table
 adapter, the Phase 53 `cast(overflowing: true)` — Polars' `wrap_numerical` — on
-all four surfaces, the Phase 54 styled-renderer matrix, and the Phase 55
-error-context matrix. Phases 0–55 are closed apart from the cosmetic local folder
-rename.
+all four surfaces, the Phase 54 styled-renderer matrix, the Phase 55
+error-context matrix, and the Phase 56 `concat`/`hstack` matrix. Phases 0–56 are
+closed apart from the cosmetic local folder rename.
 
 **Dependencies verified against:** `arrow-cr` `4cea6a1` (bumped 2026-11-06 by a
 full `shards update` from `fab3c36`: 28 commits of `arrow-ord` comparison/sort
@@ -153,10 +153,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **844 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**846**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**848**, ~1 min); with both
-set the suite is **850**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **856 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**858**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**860**, ~1 min); with both
+set the suite is **862**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -169,8 +169,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–55 follow
-them, the last being the error-context matrix (Phase 55).
+round-trip oracle and `2220ccf` the status-block record; phases 33–56 follow
+them, the last being the `concat`/`hstack` matrix (Phase 56).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -241,6 +241,7 @@ so a new feature starts from a clean tree.
 | 53 | `cast(overflowing: true)`: Polars' `wrap_numerical` on all four surfaces | **done** |
 | 54 | Styled-renderer matrix: every border, wide cells, the labelled fallback, no empty box | **done** |
 | 55 | Error-context matrix: every failure path names the column, mask or expression | **done** |
+| 56 | `concat`/`hstack` matrix: chunking, nullability, seeds, and a column-less `hstack` | **done** |
 
 ---
 
@@ -3692,6 +3693,44 @@ in the message. Suite: 844 examples.
 - **An internal wrapper inherits nothing.** Two of the seven came from a copy
   being given a synthetic name (`aggregate`, `mask_removed`); when a verb wraps
   a value it must carry the original's name into the error.
+
+### Phase 56 — the `concat`/`hstack` matrix (done)
+
+The probe stacked frames every way the two verbs allow: chunked and whole,
+zero-row seeds of the other nullability, all-empty lists, column-less frames,
+reordered and extra columns, dtype mismatches, mismatched row counts and
+duplicate names, plus `hstack` with two zero-row sides and a nullable right side.
+Everything held — a zero-row seed borrows the schema of the frame with rows, a
+row-carrying frame must match the nullability it joins (naming the column and the
+difference), chunked inputs collapse to one batch, and every diagnostic names the
+column and the offending frame — except one crash:
+
+```text
+hstack(column_less, column_less)
+# before: Arrow::ArrowError: must either specify a row count or at least one column
+# after:  the empty frame (no columns, no rows)
+```
+
+`hstack` built `Arrow::RecordBatch.try_new` with an empty schema, which Arrow
+cannot express: a batch needs a column or an explicit row count, and a frame has
+neither. It now returns the empty frame for that shape, like `concat` already
+did.
+
+**Acceptance:** `spec/prism/combine_spec.cr` is the matrix — the collapse to one
+batch, both zero-row-seed directions, the all-empty schema rule, the nullability
+mismatch in both directions, the reordered/extra/dtype diagnostics, the
+column-less pair, the empty-list error, and for `hstack`: per-side nullability,
+chunk collapse, the column-less pair and a column-less-plus-zero-row pair,
+zero-row frames, and the row-count/duplicate errors. Suite: 856 examples.
+
+**Notes carried forward:**
+
+- **A shape Arrow cannot express is a Prism shape.** A frame may have no columns
+  and a batch may not; the boundary has to translate, not forward. `concat`,
+  `to_arrow` and `write_*` already did; `hstack` was the one place that forgot.
+- **The seed rule is about information, not emptiness.** A zero-row frame carries
+  no values, so its nullability cannot break the column it joins; a one-row frame
+  can, which is why the check moves with the row count rather than the schema.
 
 ## 13. Testing strategy
 

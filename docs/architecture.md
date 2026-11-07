@@ -53,14 +53,16 @@ preserved or destroyed on purpose:
 | Operation class | Chunking | Cost |
 | --- | --- | --- |
 | `select`, `filter`, `with_column`, `cast`, `drop`, `rename` | preserved (map per batch) | no concatenation; untouched buffers shared |
-| `sort_by`, `group_by`, `distinct`, `join`, `concat` | collapsed to one batch | `Arrow.concat_batches` |
+| `sort_by`, `group_by`, `distinct`, `join`, `concat`, `hstack` | collapsed to one batch | `Arrow.concat_batches` |
 | `head`, `tail`, `slice` | trims leading/trailing chunks | `RecordBatch#slice` is a view |
 | `to_arrow` | collapses | one allocation |
 
 `#each_batch` exposes the chunks for streaming and `#to_arrow` collapses; users
 choose. Zero-column and empty frames are legal; `Arrow.concat_batches` handles
 both (it sums `num_rows` for an empty field list and returns
-`RecordBatch.new_empty(schema)` for an empty chunk list).
+`RecordBatch.new_empty(schema)` for an empty chunk list). `hstack` of two
+column-less frames is the one shape a record batch cannot express, so it returns
+the empty frame rather than asking Arrow for a batch with no columns.
 
 ## What stays in Arrow, and where it stops
 
