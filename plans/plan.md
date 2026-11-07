@@ -54,25 +54,30 @@ forward/backward kernels, the Phase 40 column-level expressions
 were moving work across them), the Phase 41 `rank` on decimal columns, which the
 `fab3c36` kernel bump made possible, and the Phase 42 `Series` verbs
 (arithmetic, `sort`, `slice`/`head`/`tail`) plus the one arithmetic dtype table
-`Series` and expressions now share, and the Phase 43 `Series` statistical
-aggregates (`std`/`variance`/`median`), which are the expression aggregates
-themselves, the Phase 44 typed-frame verb parity plus the reserved-field guard,
-the Phase 45 tightened `group_by` nullability (keys and aggregates, through one
-`Expr#nullable?`), the Phase 46 lazy parity for `top_n`/`with_row_index` plus
-the Parquet scan oracle, and the Phase 47 lazy one-call aggregates over one
-shared rule. Phases 0–47 are closed apart from the cosmetic local folder rename.
+`Series` and expressions now share, the Phase 43 `Series` statistical aggregates
+(`std`/`variance`/`median`), which are the expression aggregates themselves, the
+Phase 44 typed-frame verb parity plus the reserved-field guard, the Phase 45
+tightened `group_by` nullability (keys and aggregates, through one
+`Expr#nullable?`), the Phase 46 lazy parity for `top_n`/`with_row_index` plus the
+Parquet scan oracle, the Phase 47 lazy one-call aggregates over one shared rule,
+the Phase 48 join-coalesce fix, the Phase 49 IO option matrix (and the
+empty-frame CSV header), the Phase 50 join key dtype matrix (lossless numeric
+key widening), the Phase 51 display matrix, and the Phase 52 `bubbles` table
+adapter. Phases 0–52 are closed apart from the cosmetic local folder rename.
 
-**Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
-`ca106f2`: 5 commits — the decimal-rank fix in `c1c5db8` and the two CSV reader
-perf commits `59381cd`/`fab3c36`, all three closing reports in `shard_issues/`,
-plus two parity-batch records). The semantics Prism relies on are unchanged:
-integer division still raises on a zero divisor, a safe cast still nulls an unfit
-value (so `Coerce.cast_exact` still raises), and `Arrow.can_rank?` and
-`Arrow.rank` now agree for every decimal width. Earlier `arrow-cr` work
-still pinned: bounded sort `5b4b958`, the `can_sort_to_indices?` guard (Phase 23)
-and the `is_in` hash probe (`arrow-cr.3`). `parquet-cr` `25a889e` (both
-`branch: main`, resolved from GitHub). `shard.lock` and `lib/` are gitignored, so
-this line is the record of what the suite below was run against.
+**Dependencies verified against:** `arrow-cr` `4cea6a1` (bumped 2026-11-06 by a
+full `shards update` from `fab3c36`: 28 commits of `arrow-ord` comparison/sort
+reconciliation (batches 44–49, the families Prism's `SortEngine` and row keys
+lean on), `arrow-arith` parity, and **extension chunk 7: `Arrow.cast_overflowing`**
+— Polars' `CastOptions::Overflowing` as a kernel, which unblocks the last queued
+item below). The semantics Prism relies on are unchanged and the suite is green
+against the new pin: integer division still raises on a zero divisor, a safe cast
+still nulls an unfit value (so `Coerce.cast_exact` still raises), `Arrow.rank`
+agrees with `can_rank?` for every decimal width, and the bounded sort, the
+`can_sort_to_indices?` guard (Phase 23) and the `is_in` hash probe (`arrow-cr.3`)
+behave as before. `parquet-cr` `25a889e` (both `branch: main`, resolved from
+GitHub). `shard.lock` and `lib/` are gitignored, so this line is the record of
+what the suite below was run against.
 
 **Next up, in order** (each is one atomic commit):
 
@@ -84,9 +89,11 @@ this line is the record of what the suite below was run against.
    report is now a `.done` file keeping its reproducer (`arrow-cr.done.1–5`,
    `parquet-cr.done.2`). What is left:
    - **`CastOptions::Overflowing`** (§17): the third cast mode (wrapping) is the
-     only one Polars has that Prism does not. `arrow-cr`'s `CastOptions` has only
-     `safe`, so this needs a wrapping cast kernel upstream (or a Prism-side
-     per-value loop, which §14 rules out) — a report before a phase.
+     only one Polars has that Prism does not, and it is **unblocked**: `arrow-cr`
+     `4cea6a1` added `Arrow.cast_overflowing(array, to_type)` (numeric types;
+     two's-complement wrap, Polars' float saturation rules). The phase is to
+     expose it as `cast(overflowing: true)` on `DataFrame`, `LazyFrame`,
+     `Series` and `Expr`, matching Polars' `wrap_numerical`.
 2. **Upstream, in this order** (each is a report or a bumped dependency, not a
    Prism phase). `ca106f2` closed the string-case/trim and statistics parts of this
    list and `fab3c36` closed the last two filed reports; what remains is:
