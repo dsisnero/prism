@@ -152,8 +152,8 @@ round-trip oracle and `2220ccf` the status-block record; Phase 33 follows them,
 then `141889c` the lazy call shapes, `a83fe91` `cast(strict: false)`, `68f0143`
 the view/run-end/`Decimal256` values, `7be16ff` the kernel expressions, `8fffb0e`
 string case/trim plus `std`/`var`, `0b63ca6` the `arrow-cr` `fab3c36` bump, and
-`4d945d5` `fill_null(strategy:)` (Phase 39), then the Phase 40 window fix, which
-is the newest.
+`4d945d5` `fill_null(strategy:)` (Phase 39), then `4606ef3` the Phase 40 window
+fix, which is the newest.
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
