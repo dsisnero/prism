@@ -323,7 +323,8 @@ the phase that would close it.
    item from the deferred table).
 2. Follow [`docs/pr-workflow.md`](docs/pr-workflow.md): one feature, one atomic
    commit, gates green.
-3. `make lint && make test` before opening a pull request; `make examples` and
+3. `make lint && make docs-lint && make test` before opening a pull request;
+   `make examples` and
    `make bench` if you touched those paths.
 
 ## Acknowledgements

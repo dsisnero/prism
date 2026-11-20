@@ -21,7 +21,7 @@ feat: <what now works>
 
 - bullet: what changed, which files/phase
 - bullet: semantics decisions or divergences
-- gates: make lint + make test green
+- gates: make lint + docs-lint + make test green
 ```
 
 Prefixes: `feat:`, `fix:`, `docs:`, `chore:`, `perf:`, `test:`.
@@ -38,6 +38,7 @@ Never commit:
 ```bash
 make format-check
 make lint
+make docs-lint
 make test
 ```
 
@@ -59,7 +60,8 @@ Answer these explicitly:
 4. **Tests** — which spec files were added and what the key cases are.
 5. **Dependencies** — did you need a change in `arrow-cr` or `parquet-cr`? If
    yes, link that PR. This repo never patches them locally.
-6. **Gates** — paste the `make lint` / `make test` result lines.
+6. **Gates** — paste the `make lint` / `make docs-lint` / `make test` result
+   lines.
 
 ## Review focus
 

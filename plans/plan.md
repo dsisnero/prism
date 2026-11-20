@@ -22,9 +22,9 @@ implicit.
 
 *Updated 2026-11-05.*
 
-**Start here:** `git status` (must be clean), then `make lint && make test`
-(704 examples, ~30 s warm). The table below is the only place that tracks status;
-do not re-derive it from `git log`.
+**Start here:** `git status` (must be clean), then `make lint`, `make docs-lint`
+and `make test` (704 examples, ~30 s warm). The table below is the only place
+that tracks status; do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
 [`dsisnero/prism`](https://github.com/dsisnero/prism), whose changelog documents
@@ -43,8 +43,8 @@ downstream (the consumer's `shard_issues/prism.1.md` and `prism.2.md`), the Phas
 27 property oracles plus dictionary membership, the Phase 28 `concat` diagnostics,
 the Phase 29 unique-name checks, the Phase 30 `fill_null` family rule and the
 Phase 31 nullability rule (one `Expr#nullable?`, and a cast that never invents
-nulls), the Phase 32 IO round-trip oracle plus the two CSV losses it found, and the
-Phase 33 CSV schema-by-name fix, the Phase 34 lazy call-shape parity and the
+nulls), the Phase 32 IO round-trip oracle plus the two CSV losses it found, and
+the Phase 33 CSV schema-by-name fix, the Phase 34 lazy call-shape parity and the
 Phase 35 `cast(strict: false)` opt-out and the Phase 36 value coverage for the view,
 run-end and wide-decimal dtypes, and the Phase 37 expression layer over the
 kernels `arrow-cr` already ships, and the Phase 38 case/trim expressions plus the
@@ -84,9 +84,9 @@ what the suite below was run against.
      their reproducers so a `shards update` can re-prove each fix. The CSV reader
      (`arrow-cr.done.4`) is now level with the stdlib lexer plus the same four
      builders on the 1e6x4 all-Utf8 probe (201-227 ms against 201-258 ms).
-   - **`group_by` nullability** (§17): its key and aggregate fields stay nullable;
-     tightening them only pays when a caller needs the flag (a Parquet schema or a
-     `concat` with a non-null source).
+   - **`group_by` nullability** (§17): its key and aggregate fields stay
+     nullable; tightening them only pays when a caller needs the flag (a Parquet
+     schema or a `concat` with a non-null source).
    - **`CastOptions::Overflowing`** (§17): the third cast mode (wrapping) is the
      only one Polars has that Prism does not.
 2. **Upstream, in this order** (each is a report or a bumped dependency, not a
@@ -132,7 +132,8 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **704 examples**.
+**Gates:** `make lint`, `make docs-lint` and `make test` green. The suite is
+**704 examples** (~30 s warm).
 `PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**705**, ~13 s) and
 `PRISM_EXAMPLE_SPECS=1` adds the four example specs (**708**, ~1 min); with both
 set the suite is **709**. Run both before a release.
@@ -418,8 +419,8 @@ compiled variants, and scalars still broadcast inside Arrow.
 
 #### C16. `Field#with_*` return copies, and `with_schema` only adds fields
 
-`Field#with_name`, `with_data_type`, `with_nullable` and `with_metadata` return a
-copy and leave the receiver alone (verified against `arrow-cr` `064ece4`; the
+`Field#with_name`, `with_data_type`, `with_nullable` and `with_metadata` return
+a copy and leave the receiver alone (verified against `arrow-cr` `064ece4`; the
 earlier note that they mutate was wrong and Prism's `field.copy.with_name(...)`
 was belt-and-braces — the copy was dropped in the `064ece4` bump). Only the two
 in-place spellings mutate: `metadata_mut` hands out the metadata, and
@@ -2269,10 +2270,10 @@ Prism.concat([eager, lazy])
 The first is `RecordBatch.try_new` rejecting the frame Prism handed it: `Arrow.cast`
 is a *safe* cast, so `"abc"`, `300` into `Int8` and `NaN` into `Int64` became null,
 while `DataFrame#cast` kept the input field's non-null flag. The second is the same
-bug one layer up — `cast` and the frame-wide `fill_null` were spelled as a `Select`
-of computed expressions, and `Select` declared every computed column nullable while
-the eager verbs preserved the input field. `concat` (Phase 28) then refused the two
-halves of one pipeline.
+bug one layer up — `cast` and the frame-wide `fill_null` were spelled as a
+`Select` of computed expressions, and `Select` declared every computed column
+nullable while the eager verbs preserved the input field. `concat` (Phase 28) then
+refused the two halves of one pipeline.
 
 - [x] `Expr#nullable?(schema)` — total, like `dtype`, and the only place the
       question is answered: `Col` reports its field, `Lit` is null only for `nil`,
@@ -2299,8 +2300,9 @@ halves of one pipeline.
 
 **Acceptance:** `spec/prism/nullability_spec.cr` pins the rule node by node, the
 eager/plan agreement per verb, the invariant that a declared non-null column holds
-no nulls, the four ways a lossy cast raises (verb, plan, expression, `Series`, plus
-the narrowing case), the legal neighbours (a column that holds nulls casts fine when
+no nulls, the four ways a lossy cast raises (verb, plan, expression, `Series`,
+plus the narrowing case), the legal neighbours (a column that holds nulls casts
+fine when
 every value fits; casting to the same dtype is a no-op), and both `concat`
 compositions that used to fail. `property_spec.cr` adds the invariant as an oracle
 over six seeds — every pipeline's declared non-null fields are checked against the
@@ -2385,8 +2387,8 @@ write_csv(f64 None, then 100 empty)   -> read_csv: Null column, the 101st row's 
       existing one. `arrow-cr` raised `Csv error: Nested type List(Int64) is not
       supported in CSV` (no column) for nested values and silently wrote hex for
       bytes
-- [x] CSV inference never returns a `Null` column: a window that holds no value for
-      a column falls back to `Utf8`, so a value after the window is read rather
+- [x] CSV inference never returns a `Null` column: a window that holds no value
+      for a column falls back to `Utf8`, so a value after the window is read rather
       than dropped, and a header-only file reads as strings instead of `Null`
 - [x] the exact schema round-trip is pinned for every dtype the reader can parse
       (numbers, boolean, strings, dates, times, timestamps, decimal, null,
@@ -2443,8 +2445,8 @@ report rather than a second reader inside Prism (§17).
 - **The refusal belongs before the side effect.** `write_csv(path, frame)` opened
   the file before validating, so a refusal truncated an existing file. Validating
   in both overloads costs one schema walk and makes the error free of consequences.
-- **Inference is a guess; it must never be a guess that discards data.** `Null` is
-  the only dtype that can represent "I saw nothing" and also the only one that
+- **Inference is a guess; it must never be a guess that discards data.** `Null`
+  is the only dtype that can represent "I saw nothing" and also the only one that
   silently eats every later value, which is why it is the one inference result
   Prism overrides. Polars reached the same conclusion from the other direction
   (`DataType::String` for an empty window).
@@ -2530,8 +2532,8 @@ A Crystal typed splat (`*keys : String | Symbol`) requires at least one
 argument — it is not the "zero or more" of an untyped splat — so the eager verbs
 carry a separate no-argument overload and the lazy ones had never grown one.
 
-- [x] `LazyFrame#distinct` with no arguments plans `Distinct` over every column of
-      the input schema, exactly as the eager verb dedupes every column
+- [x] `LazyFrame#distinct` with no arguments plans `Distinct` over every column
+      of the input schema, exactly as the eager verb dedupes every column
 - [x] `LazyFrame#drop_nulls` with no arguments plans the same all-column
       `is_not_null` conjunction; the named form goes through one private
       `drop_nulls_on` so the two cannot diverge
@@ -2588,8 +2590,9 @@ to build with `no parameter named 'strict'`.
       nulls simply appear
 
 **Acceptance:** `spec/prism/cast_strict_spec.cr` pins the nulling on the dirty
-column, the narrowing case, the nullable field whether or not the chunk contains a
-failure, the frame-wide form on a mixed frame, the expression/plan/lazy/`Series`
+column, the narrowing case, the nullable field whether or not the chunk contains
+a failure, the frame-wide form on a mixed frame, the
+expression/plan/lazy/`Series`
 spellings, the both-modes schema difference, and the CSE identity. Suite: 616
 examples (621 with the compile and example specs).
 
@@ -2600,8 +2603,8 @@ Prism exposes strict and non-strict; wrapping stays deferred (§17).
 
 **Notes carried forward:**
 
-- **An opt-out has to change the schema, not just the values.** The whole point of
-  Phase 31's rule is that a field's flag is a promise; a cast that can invent
+- **An opt-out has to change the schema, not just the values.** The whole point
+  of Phase 31's rule is that a field's flag is a promise; a cast that can invent
   nulls cannot keep a non-null promise, so `nullable?` is true for it and the
   frame, the plan and `concat` all see that. Had it kept the operand's flag, the
   first failed value would have reproduced Phase 31's original crash from the
@@ -2682,8 +2685,8 @@ col("n").shift(1)                   -> undefined method 'shift' for Prism::Col
 
 - [x] one new file of nodes (`src/prism/expression/kernel_nodes.cr`) — `StrLength`,
       `StrPredicate` (contains / starts-with / ends-with), `StrSlice`,
-      `RegexMatch`, `TemporalPart`, `Shift`, `Rank` — each forwarding one chunk to
-      one `Arrow.*` kernel, with `dtype` and `nullable?` so a plan can be typed
+      `RegexMatch`, `TemporalPart`, `Shift`, `Rank` — each forwarding one chunk
+      to one `Arrow.*` kernel, with `dtype` and `nullable?` so a plan can be typed
       before any data is read. No node loops over rows
 - [x] `str_length` reports the kernel's own width (Int32, Int64 for the large
       variants) and counts **bytes**, which is what `str_slice` offsets into;
@@ -2715,8 +2718,8 @@ examples (645 with the compile and example specs).
 - **Check the dependency before writing the wrapper.** The instinct after the
   Polars survey was "wait for arrow-cr to port `arrow-string`/`arrow-arith`"; a
   five-minute inventory showed the string predicates, length, slice, regex,
-  date parts, `shift` and `rank` were already there. The genuinely missing list is
-  much smaller than the plan's table implied, and it is now written down
+  date parts, `shift` and `rank` were already there. The genuinely missing list
+  is much smaller than the plan's table implied, and it is now written down
   accurately.
 - **Compose before you add.** `diff` is `self - shift(n)` on existing nodes, and
   `matches` is `regexp_is_match_scalar`; the only new *kernel* needed here was
@@ -2764,8 +2767,8 @@ the compile and example specs).
 
 **Notes carried forward:**
 
-- **Characterization tests are the red state for a refactor.** The new API gave a
-  compile error to drive; a performance change cannot, so the statistics contract
+- **Characterization tests are the red state for a refactor.** The new API gave
+  a compile error to drive; a performance change cannot, so the statistics contract
   went in *before* the kernel and had to stay green through it. Both are in the
   same commit because the phase is one story — "stop hand-rolling what the
   dependency now ships" — and the measurement is what justifies the change.
@@ -2911,8 +2914,8 @@ specs).
   positive one does not. The rule is the neighbour's side, not the verb's name:
   the same split appears in `fill_null(strategy:)`.
 - **History is bounded by the offset, not the frame.** `history + chunk` is the
-  most the kernel ever sees, and the carry is trimmed back to `offset` rows, so a
-  thousand-chunk file costs one chunk's worth of state.
+  most the kernel ever sees, and the carry is trimmed back to `offset` rows, so
+  a thousand-chunk file costs one chunk's worth of state.
 - **`diff` is composition, and composition is what the tests watch.** There is no
   `Diff` node to fix, which is either a strength (one change, both verbs) or a
   trap (a future `diff` rewrite that bypasses `shift`). Pinning `diff`'s chunked

@@ -1,10 +1,11 @@
 CRYSTAL ?= crystal
 AMEBA   ?= ameba
+RUMDL   ?= rumdl
 SHARDS  ?= shards
 
-.PHONY: all install update format format-check lint test examples bench docs clean sidecars
+.PHONY: all install update format format-check lint docs-lint test examples bench docs clean sidecars
 
-all: format-check lint test
+all: format-check lint docs-lint test
 
 # macOS AppleDouble sidecars on exFAT volumes match Crystal's *_spec.cr glob
 # and break test discovery, so strip them before every code-facing target.
@@ -25,6 +26,16 @@ format-check: sidecars
 
 lint: sidecars
 	$(AMEBA) src spec bench examples
+
+# Markdown lint (README, CLAUDE.md, docs/, plans/). Fails loudly when rumdl is
+# absent instead of skipping: a gate that silently passes is worse than one that
+# is missing. `.rumdl.toml` exempts fenced output, tables, `spec/`, `lib/`,
+# `temp/`, `CHANGELOG.md` and the append-only `shard_issues/` reports.
+docs-lint: sidecars
+	@command -v $(RUMDL) >/dev/null 2>&1 || { \
+		echo "$(RUMDL) not found: install it (see docs/development.md#prerequisites)"; \
+		exit 1; }
+	$(RUMDL) check .
 
 test: sidecars
 	$(CRYSTAL) spec

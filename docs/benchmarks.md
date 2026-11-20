@@ -62,7 +62,7 @@ that background load cannot fake.
 These rows were added with the Phase 32 round-trip work and come from a run at
 load ~4.5 rather than the quiet run above, so read them against each other (and
 against the stdlib comparison in
-[`shard_issues/arrow-cr.4.md`](../shard_issues/arrow-cr.4.md)) rather than
+[`shard_issues/arrow-cr.done.4.md`](../shard_issues/arrow-cr.done.4.md)) rather than
 against the table above. Writing is a wash with a stdlib builder fed
 pre-formatted cells; reading is the slow side — 1.4x Crystal's `CSV` lexer plus
 the *same* `StringArray` builders for the all-Utf8 case, which is the reader's

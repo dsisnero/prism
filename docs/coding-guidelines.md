@@ -115,4 +115,4 @@ also avoids name collisions when `arrow-cr` adds types.
 - [ ] Specs cover values, schema, nulls, and error paths.
 - [ ] Chunking behaviour is deliberate and tested.
 - [ ] No `lib/` changes; no `module Arrow`/`module Parquet` blocks.
-- [ ] `make format-check lint test` passes.
+- [ ] `make format-check lint docs-lint test` passes.

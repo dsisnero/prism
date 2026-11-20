@@ -35,10 +35,11 @@ tree is dirty, finish or stash before starting.
 
 ```bash
 make lint
+make docs-lint   # Markdown; needs `rumdl` (see development.md#prerequisites)
 make test
 ```
 
-Both must pass before changing anything. The first `make test` compiles
+All three must pass before changing anything. The first `make test` compiles
 `arrow-cr` and `parquet-cr` and takes roughly 20–60 s on a warm cache; expect
 longer from cold.
 
