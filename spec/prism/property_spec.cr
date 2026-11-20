@@ -561,11 +561,12 @@ describe "property checks" do
       # cast that would have to invent nulls is left out on purpose: it raises
       # instead (`Coerce.cast_exact`).
       pipelines = {
-        "fill_null" => {frame.fill_null(0), frame.lazy.fill_null(0)},
-        "cast"      => {frame.cast({"qty" => Arrow::DataType.int32}), frame.lazy.cast({"qty" => Arrow::DataType.int32})},
-        "with"      => {frame.with_column("sum", col("qty") + lit(1_i64)), frame.lazy.with_column("sum", col("qty") + lit(1_i64))},
-        "select"    => {frame.select(col("id"), col("qty").alias("q")), frame.lazy.select(col("id"), col("qty").alias("q"))},
-        "coalesce"  => {
+        "fill_null"         => {frame.fill_null(0), frame.lazy.fill_null(0)},
+        "fill_null forward" => {frame.fill_null(strategy: :forward), frame.lazy.fill_null(strategy: :forward)},
+        "cast"              => {frame.cast({"qty" => Arrow::DataType.int32}), frame.lazy.cast({"qty" => Arrow::DataType.int32})},
+        "with"              => {frame.with_column("sum", col("qty") + lit(1_i64)), frame.lazy.with_column("sum", col("qty") + lit(1_i64))},
+        "select"            => {frame.select(col("id"), col("qty").alias("q")), frame.lazy.select(col("id"), col("qty").alias("q"))},
+        "coalesce"          => {
           frame.with_column("c", col("amount").coalesce(lit(0.0))),
           frame.lazy.with_column("c", col("amount").coalesce(lit(0.0))),
         },

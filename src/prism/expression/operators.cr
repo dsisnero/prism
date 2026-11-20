@@ -175,6 +175,24 @@ module Prism
       FillNull.new(self, Prism.lit(value))
     end
 
+    # Replaces nulls with the previous (`:forward`) or next (`:backward`) valid
+    # value, Polars' `fill_null(strategy=...)`:
+    #
+    # ```
+    # df.with_column("price", col("price").fill_null(strategy: :forward))
+    # ```
+    #
+    # Both strategies are the whole column's, not the chunk's: a null run that
+    # crosses a chunk boundary is filled from the neighbouring chunk, so the
+    # result does not depend on how the frame is chunked. A leading null
+    # (`:forward`) or a trailing null (`:backward`) stays null, so the column
+    # keeps its nullability. The dtype must have an `arrow-cr` fill kernel —
+    # numeric, temporal, boolean, string or binary — and anything else raises
+    # `Prism::DtypeError` naming the column.
+    def fill_null(strategy : Symbol) : Expr
+      FillNullStrategy.new(self, strategy)
+    end
+
     def coalesce(*others : Expr) : Expr
       # `[self] + others.to_a` infers `Array(Col)` when every operand is a `Col`,
       # which `Coalesce` cannot take; widening the first element fixes the type

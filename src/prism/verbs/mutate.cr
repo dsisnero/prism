@@ -18,8 +18,9 @@ module Prism
       schema = Arrow::Schema.new(fields)
 
       duplicates = Cse.duplicate_keys([expr])
-      batches = @batches.map do |batch|
-        ctx = EvalContext.new(batch, types, duplicates)
+      state = EvalState.new(@batches, types, duplicates)
+      batches = @batches.map_with_index do |batch, chunk|
+        ctx = EvalContext.new(batch, types, duplicates, state, chunk)
         values = Datums.array(ctx.evaluate(expr), ctx)
         columns = batch.columns.dup
 
@@ -200,6 +201,31 @@ module Prism
       fill_replacements(targets)
     end
 
+    # Replaces nulls with the previous (`:forward`) or next (`:backward`) valid
+    # value, in every column that has an `arrow-cr` fill kernel.
+    #
+    # The same rule as the value form: it fills what it can and leaves the rest,
+    # so a frame with a list, struct or dictionary column does not raise. The
+    # dtype never changes, and neither does the schema — a null run that reaches
+    # the end (`:forward`) or the start (`:backward`) of the frame stays null, so
+    # the column keeps its nullability.
+    #
+    # ```
+    # df.fill_null(strategy: :forward)  # carry the last value down
+    # df.fill_null(strategy: :backward) # borrow the next one up
+    # ```
+    def fill_null(strategy : Symbol) : DataFrame
+      FillNullStrategy.require_strategy(strategy)
+
+      targets = @schema.fields.each_with_object({} of String => Expr) do |field, memo|
+        next unless FillNullStrategy.supported?(field.data_type)
+
+        memo[field.name] = FillNullStrategy.new(Prism.col(field.name), strategy)
+      end
+
+      fill_replacements(targets)
+    end
+
     # Prepends a zero-based row index column.
     #
     # Numbering continues across chunks, so a multi-chunk frame gets one
@@ -242,8 +268,9 @@ module Prism
       schema = Arrow::Schema.new(fields)
 
       duplicates = Cse.duplicate_keys(replacements.values)
-      batches = @batches.map do |batch|
-        ctx = EvalContext.new(batch, types, duplicates)
+      state = EvalState.new(@batches, types, duplicates)
+      batches = @batches.map_with_index do |batch, chunk|
+        ctx = EvalContext.new(batch, types, duplicates, state, chunk)
         columns = batch.columns.map_with_index do |column, index|
           expr = replacements[batch.schema.field(index).name]?
           next column unless expr

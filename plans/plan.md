@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-05.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(654 examples, ~30 s warm). The table below is the only place that tracks status;
+(683 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -48,8 +48,11 @@ Phase 33 CSV schema-by-name fix, the Phase 34 lazy call-shape parity and the
 Phase 35 `cast(strict: false)` opt-out and the Phase 36 value coverage for the view,
 run-end and wide-decimal dtypes, and the Phase 37 expression layer over the
 kernels `arrow-cr` already ships, and the Phase 38 case/trim expressions plus the
-`std`/`var` delegation. Phases 0–38 are closed apart from the cosmetic local
-folder rename.
+`std`/`var` delegation, and the Phase 39 `fill_null(strategy:)` work — the first
+expression that reads neighbouring rows, which needed a per-execution
+`Prism::EvalState` and is the shape any future neighbour-reading verb
+(`shift`/`diff`/cumulative) must match. Phases 0–39 are closed apart from the
+cosmetic local folder rename.
 
 **Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
 `ca106f2`: reconciliation batch 43 for `arrow-arith`'s `numeric.rs` plus the new
@@ -72,10 +75,21 @@ what the suite below was run against.
 
 **Next up, in order** (each is one atomic commit):
 
-1. **Queued** — one kernel-backed feature is left from the `ca106f2` bump:
-   - **`fill_null_forward/backward`** (C++ chunk 6) give `fill_null(strategy:)`,
-     which needs an API decision (a `strategy:` keyword beside the value and hash
-     forms, on `DataFrame`, `LazyFrame`, `Series` and `Expr`) rather than a node.
+1. **`shift`/`diff` read one chunk at a time** (Phase 40, the top item — it is a
+   wrong answer, not a missing verb). Measured after Phase 39 on `[1,2,3,4]` split
+   into two chunks:
+
+   ```text
+   col("v").shift(1)  -> [nil, 1, nil, 3]    whole-column answer: [nil, 1, 2, 3]
+   col("v").diff(1)   -> [nil, 1, nil, 1]    whole-column answer: [nil, 1, 1, 1]
+   ```
+
+   `Prism::EvalState` (Phase 39) is the mechanism: for a shift of `n` the carry is
+   the previous chunk's output, and its last `n` rows are the head of this one, so
+   the fix can stay streaming. `fill_null(strategy:)` is the shape the spec should
+   copy — a seeded reference over random frames with random chunk cuts.
+2. **Queued** — the `ca106f2` bump has no unclaimed kernels left
+   (`fill_null_forward/backward` became `fill_null(strategy:)` in Phase 39).
    What else is left:
    - Nothing else is open upstream: `arrow-cr.done.1–5` and
      `parquet-cr.done.2` are fixed, renamed with the `.done` marker, and keep
@@ -87,7 +101,7 @@ what the suite below was run against.
      `concat` with a non-null source).
    - **`CastOptions::Overflowing`** (§17): the third cast mode (wrapping) is the
      only one Polars has that Prism does not.
-2. **Upstream, in this order** (each is a report or a bumped dependency, not a
+3. **Upstream, in this order** (each is a report or a bumped dependency, not a
    Prism phase). `ca106f2` closed the string-case/trim and statistics parts of this
    list, `59381cd` closed the decimal-rank report and `fab3c36` closed the CSV
    reader report; what remains is:
@@ -108,16 +122,17 @@ what the suite below was run against.
      (bounded sort already, Phases 18/20), `mean`/`count` (at the floor), hash
      aggregates (Prism's one-pass grouped aggregation is faster), `pivot`/`melt`
      (shape, and a non-goal).
-3. **A new Prism phase starts from a probe.** The method that keeps finding real
+4. **A new Prism phase starts from a probe.** The method that keeps finding real
    bugs is one screen of calls across a surface the oracles do not reach — Phase
    27 probed dtypes, 28–30 verbs, 31 schemas, 32 the reader/writer round-trip, 33
    the IO options, 36 the dtypes `arrow-cr` gained later. Thinnest oracles now:
    `Series` verbs (no arithmetic, `sort`, `head`/`tail` — a feature gap rather than
    a failing case), typed frames (`define_schema` round-trips and `S::Row` against
    `DataFrame#rows`), and the new expression nodes under a *chunked* frame (every
-   kernel wrapper was exercised on a single batch).
-4. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
-   26–37, one of which (`is_in`) came from a downstream report. The tag goes on
+   kernel wrapper was exercised on a single batch — Phase 39 was the first to
+   check, and `shift`/`diff` are the known casualties, now item 1).
+5. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
+   26–39, one of which (`is_in`) came from a downstream report. The tag goes on
    when a consumer needs it, not on a schedule.
 
 **Closed, do not re-open:** hash-based grouping. Measured twice. Before Phase 15
@@ -127,10 +142,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **654 examples**.
-`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**655**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**658**, ~1 min); with both
-set the suite is **659**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **683 examples**.
+`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**684**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**687**, ~1 min); with both
+set the suite is **688**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -143,7 +158,11 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; Phase 33 follows them.
+round-trip oracle and `2220ccf` the status-block record; Phase 33 follows them,
+then `141889c` the lazy call shapes, `a83fe91` `cast(strict: false)`, `68f0143`
+the view/run-end/`Decimal256` values, `7be16ff` the kernel expressions, `8fffb0e`
+string case/trim plus `std`/`var`, `0b63ca6` the `arrow-cr` `fab3c36` bump, and
+`fill_null(strategy:)` (Phase 39), which is the newest.
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -197,6 +216,7 @@ so a new feature starts from a clean tree.
 | 36 | View, run-end and `Decimal256` columns materialize and print | **done** |
 | 37 | Expressions over the kernels that already exist (string, temporal, shift/diff/rank) | **done** |
 | 38 | Use the kernels `ca106f2` landed: string case/trim, and `std`/`var` delegation | **done** |
+| 39 | `fill_null(strategy:)`, and the per-execution state that crosses chunks | **done** |
 
 ---
 
@@ -852,6 +872,7 @@ df.distinct
 df.distinct("region")
 df.drop_nulls("region")
 df.fill_null(0)
+df.fill_null(strategy: :forward)   # or :backward; carries across chunks
 df.cast("qty" => Arrow::DataType.float64)
 
 # --- ergonomics (RedAmber-derived, §17 / Phase 12) ----------------------
@@ -909,7 +930,7 @@ UserSchema.schema                             # => Arrow::Schema
 | Arithmetic | `+ - * / %` and unary `-` |
 | Comparison | `== != < <= > >=` |
 | Boolean | `&` / `\|` (operators, parenthesise), `and` / `or` / `not` (methods; `!` is not overloadable) |
-| Null | `is_null`, `is_not_null`, `fill_null(v)`, `coalesce(*exprs)` |
+| Null | `is_null`, `is_not_null`, `fill_null(v)`, `fill_null(strategy: :forward \| :backward)`, `coalesce(*exprs)` |
 | Cast | `cast(dtype, strict: true)`, `is_in(values)` |
 | String | `str_length`, `str_contains`, `str_starts_with`, `str_ends_with`, `str_slice(offset, length)`, `matches(pattern)`, `str_to_uppercase`, `str_to_lowercase`, `str_trim`, `str_trim_start`, `str_trim_end` |
 | Temporal | `date_part(part)`, plus `year quarter month week day day_of_year weekday hour minute second` |
@@ -2765,6 +2786,88 @@ the compile and example specs).
   implementation did for *every* dtype. The dtype gate lives in one private
   `stats_array` rather than in each caller.
 
+### Phase 39 — `fill_null(strategy:)`, the first cross-chunk expression (done)
+
+The last queued item from the `ca106f2` bump: `arrow-cr` ships
+`fill_null_forward` / `fill_null_backward` (C++ chunk 6), and Polars spells them
+`fill_null(strategy=...)`. The plan called it an API decision rather than a node,
+and it was a harder one than `cast(strict:)`, because the kernels' contract is
+the **whole column's**: a null run crosses chunk boundaries, which no expression
+could see before this.
+
+```text
+col("v").fill_null(strategy: :forward)   -> missing argument: value
+df.fill_null(strategy: :forward)         -> no parameter named 'strategy'
+```
+
+- [x] a `strategy:` keyword beside the value and hash forms on all four surfaces
+      (`DataFrame`, `LazyFrame`, `Series`, `Expr`), accepting `:forward` and
+      `:backward`; anything else is an `ArgumentError` where it was written, not
+      on the first row that needs filling
+- [x] `Prism::FillNullStrategy`, one node whose `dtype` rejects a dtype
+      `arrow-cr` registers no kernel for (list, struct, map, dictionary, run-end)
+      with a `DtypeError` naming the column, and whose `nullable?` is the
+      operand's — a null run that reaches the end (`:forward`) or the start
+      (`:backward`) survives, so the column cannot promise more
+- [x] `Prism::EvalState`, built once per verb call beside `TypeCache` and the CSE
+      key set, which the `EvalContext` carries along with the chunk's position.
+      `:forward` stays streaming: the carry is the previous chunk's *output*,
+      handed to `Arrow.fill_null_forward` with the current chunk, so a chunk costs
+      one kernel call over two chunks and one chunk of memory. `:backward` cannot
+      know whether the next valid value is in the next chunk, so the operand is
+      evaluated once for the whole frame, filled by one
+      `Arrow.fill_null_backward(ChunkedArray)` call and cached per key
+- [x] `select`, `filter`, `with_column` and the frame-wide `fill_null` pass the
+      state and their chunk index, so a strategy fill works inside any expression
+      and not only as a bare column. A derived batch (a group slice, a sorted
+      batch) has no index, so it is filled within itself — which is the right
+      answer for an aggregate over one group
+- [x] the frame-wide form fills every column with a kernel and **skips** the rest,
+      the same rule the value form follows (Phase 30), so a frame with a list
+      column does not raise. `Series` and `Expr` raise instead, because there the
+      caller named the column
+
+**Acceptance:** `spec/prism/fill_null_strategy_spec.cr` pins both strategies on
+one chunk, across a chunk boundary in each direction, an all-null chunk that must
+not reset the carry, a computed operand, two strategies on one column in one
+`select` (CSE keys), a strategy inside a `filter` predicate, the 32-dtype matrix
+(which dtypes fill and which are skipped), the `Series` and lazy spellings,
+nullability both ways, the argument errors — and a seeded comparison of both
+strategies against a row-at-a-time Crystal reference over random frames with
+random chunk cuts, and the zero-row frame. Suite: 683 examples (688 with the
+compile and example specs).
+
+**Verified against upstream (DeepWiki):** Polars' `fill_null` takes `strategy=`
+with `forward`/`backward`/`min`/`max`/`mean`/`zero`/`one`, and `forward_fill`/
+`backward_fill` add a `limit`. `arrow-cr`'s kernels implement the Arrow C++
+contract (leading nulls stay null forward, trailing nulls stay null backward, the
+carry survives an all-null chunk) and take no limit, so Prism exposes the two
+directions and no limit. `zero`/`one` are `fill_null(0)`/`fill_null(1)`; the
+aggregate strategies and `limit` are recorded in §17.
+
+**Notes carried forward:**
+
+- **A chunk-local fill is silently wrong, not visibly wrong.** Every element-wise
+  node can be checked on one batch; this one produces the right answer on a
+  single-chunk frame and a different one on a two-chunk frame with the same rows.
+  The seeded reference in the spec cuts the frame at a random row for exactly that
+  reason, and it is the shape any future neighbour-reading expression (`shift`,
+  `diff`, cumulative verbs) needs to match.
+- **Only what needs the whole column gets it.** Making both directions
+  "fill the column" would have been half the code and a 1000x memory regression
+  for a 1000-chunk `select` of a computed operand. Forward has no such need — the
+  carry *is* the streaming form — so only backward pays, and only for its own key.
+- **The support list is written twice, and the spec is the glue.** `arrow-cr`
+  keeps `fill_null_supported?` private, so `FillNullStrategy.supported?` mirrors
+  it. The dtype matrix in the spec fails the day the two disagree, which is the
+  same re-proving trick `shard_issues/*.done.*.md` use; asking upstream to expose
+  the predicate is the alternative if the list ever moves twice.
+- **Which surfaces exist is a rule, not a preference.** `cast(strict:)` reached
+  four surfaces because it is an expression; strategy fills reach four because
+  they are *column* operations with an expression spelling. The one asymmetry is
+  deliberate: the frame-wide form skips what the kernel cannot fill (Phase 30's
+  rule) while `Series`/`Expr` raise, because naming the column is a request.
+
 ## 13. Testing strategy
 
 - Spec layout mirrors `src/prism/`. See
@@ -2809,6 +2912,11 @@ These are the only places allowed to allocate or materialize:
 - `Series#size`, `#count`, `#null_count` — summed across chunk headers.
 - `Series#sum`, `#mean`, `#min`, `#max` — per-chunk kernel, then fold scalars.
 - `Series#each_chunk`, `DataFrame#each_batch` — streaming access to what exists.
+
+One expression can hold more than one chunk: a strategy fill. `:forward` is still
+streaming — the carry is the previous chunk's output, so a chunk costs one kernel
+call and one chunk of memory — while `:backward` fills the operand's whole column
+once, because the next valid value may live in any later chunk (Phase 39).
 
 ### What the references confirmed
 
@@ -3454,6 +3562,9 @@ forgotten; if an item becomes urgent, it moves up rather than disappearing.
 | Polars' `extra_columns='ignore'` / `missing_columns='insert'` for `read_csv(schema:)` | both silently accept a schema that does not match the file (ignore a column, or invent one full of nulls). Prism raises instead; a caller who wants either behaviour has not appeared | when a caller hits it |
 | Integer division by zero raises instead of yielding null | Polars' `floordiv`/`mod` return null; `arrow-cr`'s checked kernels raise `Arrow::ArrowError: Divide by zero error`, and `Binary#nullable?` relies on that to claim a non-null operand pair gives a non-null result. Aligning would mean an upstream kernel change (or a Prism-level null-on-zero), not a local patch | if a caller wants Polars' null, or if `arrow-cr` changes it |
 | `group_by` key and aggregate fields stay nullable even when the operand cannot be null | a nullable field may hold no nulls, so the conservative claim is safe, and the plan runs the eager verb on a zero-row frame so the two cannot disagree; tightening it means teaching the aggregate layer the same rule | when a caller needs the non-null flag downstream (a Parquet schema, a `concat` with a non-null source) |
+| `fill_null(strategy: :forward, limit: n)` | `arrow-cr`'s kernels take no limit (the Arrow C++ contract), so a bounded fill has no kernel to call; Polars' `forward_fill(limit=)` is the gap | when a caller needs bounded fills, with the kernel parameter |
+| `fill_null` strategies `min`/`max`/`mean` | they fill every null with a column aggregate, which is `fill_null(agg)` once a frame-wide aggregate exists; `zero`/`one` are already `fill_null(0)`/`fill_null(1)` | when a caller hits it |
+| Strategy fills on dictionary/nested/run-end columns | `arrow-cr` registers no `fill_null_*` kernel for them, so `FillNullStrategy.supported?` skips the column (frame-wide) or raises (`Series`/`Expr`); a categorical column with a gap stays null | when the upstream kernel registers them |
 
 RedAmber's headline ergonomic is **bare column names inside blocks**
 (`slice { carat > 1 }`), which works because Ruby `instance_eval`s the block

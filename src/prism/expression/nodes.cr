@@ -620,6 +620,148 @@ module Prism
     end
   end
 
+  # Replaces nulls with the previous (`:forward`) or next (`:backward`) valid
+  # value in the column — `fill_null(strategy=...)` in Polars.
+  #
+  # The kernels are `fill_null_forward` / `fill_null_backward`, whose contract is
+  # the whole column's: leading nulls stay null for `:forward`, trailing nulls
+  # stay null for `:backward`, and a null run crosses chunk boundaries. That last
+  # part is why this is the one node that reads beyond the chunk in hand (see
+  # `Prism::EvalState`):
+  #
+  # - `:forward` is streaming. The carry is the previous chunk's *output*, so a
+  #   chunk costs one kernel call over two chunks and holds one chunk of memory.
+  # - `:backward` cannot know whether the next valid value is in the next chunk,
+  #   so the operand is evaluated once for the whole frame, filled by one
+  #   `Arrow.fill_null_backward(ChunkedArray)` call, and each chunk is handed its
+  #   slice. The cache is per execution and per `key`.
+  #
+  # Outside a frame-wide verb there is no chunk position (a group slice, a sorted
+  # batch), and the fill then applies within that batch alone — correct for an
+  # aggregate over one group, which is what such a batch is.
+  class FillNullStrategy < Expr
+    getter operand : Expr
+    getter strategy : Symbol
+
+    def initialize(@operand : Expr, strategy : Symbol)
+      @strategy = FillNullStrategy.require_strategy(strategy)
+    end
+
+    # Rejects anything but `:forward` and `:backward` where the user wrote it,
+    # rather than on the first row that would need filling.
+    def self.require_strategy(strategy : Symbol) : Symbol
+      return strategy if strategy == :forward || strategy == :backward
+
+      raise ArgumentError.new(
+        "unknown fill_null strategy #{strategy.inspect}; use :forward or :backward"
+      )
+    end
+
+    # The dtypes `arrow-cr` registers a `fill_null_*` kernel for: numerics
+    # (decimals included), temporals (intervals included), `Null`, boolean and the
+    # string/binary families with their large and view forms. Nested types,
+    # dictionaries, unions and run-end encodings raise there, so they are skipped
+    # here instead. `arrow-cr` keeps that list in a private
+    # `fill_null_supported?`, so this is the same rule written twice — the dtype
+    # matrix in `spec/prism/fill_null_strategy_spec.cr` is what keeps the two
+    # honest.
+    def self.supported?(dtype : Arrow::DataType) : Bool
+      return true if dtype.numeric? || dtype.temporal?
+
+      case dtype.kind
+      when .null?, .boolean?, .fixed_size_binary?,
+           .binary?, .large_binary?, .binary_view?,
+           .utf8?, .large_utf8?, .utf8_view?
+        true
+      else
+        false
+      end
+    end
+
+    def key : String
+      "fill_null_#{@strategy}(#{@operand.key})"
+    end
+
+    def children : Array(Expr)
+      [@operand]
+    end
+
+    def columns : Array(String)
+      @operand.columns
+    end
+
+    def dtype(schema : Arrow::Schema) : Arrow::DataType
+      dtype = @operand.dtype(schema)
+      unless FillNullStrategy.supported?(dtype)
+        raise DtypeError.new(
+          "#{describe(@operand)} cannot be filled #{@strategy} (#{dtype}); " \
+          "fill_null supports numeric, temporal, boolean, string and binary columns"
+        )
+      end
+
+      dtype
+    end
+
+    # A fill removes nulls but cannot prove it removed the last one: a column
+    # that is null all the way to the end (`:forward`) or from the start
+    # (`:backward`) keeps its nulls. So the flag is the operand's.
+    def nullable?(schema : Arrow::Schema) : Bool
+      @operand.nullable?(schema)
+    end
+
+    def eval(ctx : EvalContext) : Datum
+      array = Datums.array(ctx.evaluate(@operand), ctx)
+      state = ctx.state
+      index = ctx.chunk_index
+      return fill_within(array) if state.nil? || index.nil?
+
+      if @strategy == :forward
+        state.carry(key, fill_forward(state.carry(key), array))
+      else
+        fill_backward(state, index, array)
+      end
+    end
+
+    # `previous` is the previous chunk's output, so its last slot already holds
+    # the last valid observation; handing both chunks to the kernel is exactly
+    # what its own chunked path does, and taking the second one back keeps the
+    # work bounded by one chunk.
+    private def fill_forward(
+      previous : Arrow::ArrayBase?,
+      chunk : Arrow::ArrayBase,
+    ) : Arrow::ArrayBase
+      return Arrow.fill_null_forward(chunk) unless previous
+
+      combined = Arrow::ChunkedArray.new([previous, chunk], chunk.data_type)
+      Arrow.fill_null_forward(combined).chunks[1]
+    end
+
+    private def fill_backward(
+      state : EvalState,
+      index : Int32,
+      chunk : Arrow::ArrayBase,
+    ) : Arrow::ArrayBase
+      if filled = state.filled(key)
+        return filled[index]
+      end
+
+      column = state.chunks_of(@operand, index, chunk)
+      state.store(key, Arrow.fill_null_backward(column).chunks)[index]
+    end
+
+    private def fill_within(chunk : Arrow::ArrayBase) : Arrow::ArrayBase
+      @strategy == :forward ? Arrow.fill_null_forward(chunk) : Arrow.fill_null_backward(chunk)
+    end
+
+    private def describe(operand : Expr) : String
+      operand.is_a?(Col) ? "column #{operand.name.inspect}" : operand.key
+    end
+
+    def to_s(io : IO) : Nil
+      io << key
+    end
+  end
+
   # First non-null value across the operands, in order.
   class Coalesce < Expr
     getter operands : Array(Expr)

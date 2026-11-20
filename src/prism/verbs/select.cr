@@ -37,9 +37,10 @@ module Prism
         Prism.output_field(expr, names[index], @schema)
       end
       schema = Arrow::Schema.new(fields)
+      state = EvalState.new(@batches, types, duplicates)
 
-      projected = @batches.map do |batch|
-        ctx = EvalContext.new(batch, types, duplicates)
+      projected = @batches.map_with_index do |batch, chunk|
+        ctx = EvalContext.new(batch, types, duplicates, state, chunk)
         columns = list.map do |expr|
           if expr.is_a?(Col)
             batch.column_by_name(expr.name) || raise ColumnNotFound.new(expr.name, batch.column_names)

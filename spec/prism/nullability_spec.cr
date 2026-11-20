@@ -101,6 +101,7 @@ describe "one nullability rule for eager verbs and the plan" do
       "cast"              => {frame.cast({"nn" => Arrow::DataType.int32}), frame.lazy.cast({"nn" => Arrow::DataType.int32})},
       "fill_null"         => {frame.fill_null(0), frame.lazy.fill_null(0)},
       "fill_null named"   => {frame.fill_null({"holes" => 0}), frame.lazy.fill_null({"holes" => 0})},
+      "fill_null forward" => {frame.fill_null(strategy: :forward), frame.lazy.fill_null(strategy: :forward)},
       "with_column col"   => {frame.with_column("copy", col("nn")), frame.lazy.with_column("copy", col("nn"))},
       "with_column arith" => {frame.with_column("sum", col("nn") + lit(1_i64)), frame.lazy.with_column("sum", col("nn") + lit(1_i64))},
       "select alias"      => {frame.select(col("nn").alias("x")), frame.lazy.select(col("nn").alias("x"))},
@@ -125,6 +126,15 @@ describe "one nullability rule for eager verbs and the plan" do
     filled = frame.fill_null(0)
     filled.schema.fields.map(&.name).should eq(["nn", "holes", "dirty"])
     filled.schema.field_with_name("dirty").nullable?.should be_true
+  end
+
+  it "keeps a nullable column nullable through a strategy fill" do
+    # A null run that reaches the end (`:forward`) or the start (`:backward`)
+    # stays null, so the fill cannot promise a non-null column.
+    frame.fill_null(strategy: :forward).schema.field_with_name("holes").nullable?.should be_true
+    frame.lazy.fill_null(strategy: :forward).schema.field_with_name("holes").nullable?.should be_true
+    frame.fill_null(strategy: :backward).schema.field_with_name("holes").nullable?.should be_true
+    frame.lazy.fill_null(strategy: :backward).schema.field_with_name("holes").nullable?.should be_true
   end
 
   it "keeps a non-null column non-null through a cast that fits" do

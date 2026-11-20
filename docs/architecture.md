@@ -280,6 +280,21 @@ keys across a verb's expressions, and `EvalContext#evaluate` memoizes only the
 keys that occur more than once — the same saving as Polars' CSEE without
 rewriting the plan.
 
+Almost every expression is element-wise, and its `eval` sees one chunk. A
+strategy fill cannot be: `fill_null(strategy: :forward)` borrows the last valid
+value, which may live in an earlier chunk, and `:backward` may borrow from a later
+one. So a verb also builds one `Prism::EvalState` per call — beside `TypeCache`
+and the CSE key set — which the context carries along with the chunk's position
+in the frame. `:forward` stays streaming (the carry is the previous chunk's
+*output*, handed to `Arrow.fill_null_forward` together with the current chunk, so
+one chunk of memory and one kernel call per chunk); `:backward` evaluates the
+operand for the whole frame once, fills it with one `fill_null_backward` call and
+caches the per-chunk slices. A derived batch (a group slice, a sorted batch) has
+no position, so it is filled within itself — two groups are not one column.
+`shift`/`diff` predate that state and still read one chunk at a time, so they
+start a null run at every chunk boundary; `plans/plan.md`'s next-up item carries
+the measurement and the fix.
+
 ### Nullability is a property of the expression
 
 `Expr#nullable?(schema)` is total, like `dtype`: it answers "can a value this
@@ -298,6 +313,7 @@ is_null / is_not_null   -> false (a predicate answers every row)
 cast                    -> the operand's flag (see below)
 cast(strict: false)     -> true: this is the mode that invents nulls
 fill_null               -> the replacement's flag
+fill_null(strategy:)    -> the operand's flag: a null run at the far end survives
 coalesce                -> false as soon as one operand cannot be null
 if_else                 -> nullable if either branch is
 is_in                   -> the operand's flag, unless nulls_equal: true

@@ -186,6 +186,23 @@ module Prism
       fill_replacements(targets)
     end
 
+    # Replaces nulls with the previous (`:forward`) or next (`:backward`) valid
+    # value, in every column that has an `arrow-cr` fill kernel — the lazy twin of
+    # `DataFrame#fill_null(strategy:)`, so the plan declares the same schema and
+    # `collect` produces the same values.
+    def fill_null(strategy : Symbol) : LazyFrame
+      FillNullStrategy.require_strategy(strategy)
+
+      targets = {} of String => Expr
+      schema.fields.each do |field|
+        next unless FillNullStrategy.supported?(field.data_type)
+
+        targets[field.name] = FillNullStrategy.new(Prism.col(field.name), strategy)
+      end
+
+      fill_replacements(targets)
+    end
+
     # Drops rows with a null in any column, mirroring `DataFrame#drop_nulls`.
     def drop_nulls : LazyFrame
       drop_nulls_on(columns)

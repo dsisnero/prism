@@ -18,15 +18,26 @@ module Prism
     getter batch : Arrow::RecordBatch
     getter types : TypeCache
 
+    # The state the verb shares across the chunks it evaluates, and this chunk's
+    # position in the frame. Both are empty for a caller that evaluates one
+    # batch in isolation; `chunk_index` is also nil for a *derived* batch (a
+    # group slice, a sorted batch) even when a state is available, because such
+    # a batch is not one of the frame's chunks.
+    getter state : EvalState?
+    getter chunk_index : Int32?
+
     @duplicates : Set(String)
     @computed : Hash(String, Datum)?
 
-    # `types` and `duplicates` are built once per verb call and shared by every
-    # chunk's context; omitting them makes a context that owns its own cache.
+    # `types`, `duplicates` and `state` are built once per verb call and shared
+    # by every chunk's context; omitting them makes a context that owns its own
+    # caches and fills each chunk on its own.
     def initialize(
       @batch : Arrow::RecordBatch,
       types : TypeCache? = nil,
       duplicates : Set(String)? = nil,
+      @state : EvalState? = nil,
+      @chunk_index : Int32? = nil,
     )
       @types = types || TypeCache.new(@batch.schema)
       @duplicates = duplicates || Set(String).new
@@ -67,6 +78,67 @@ module Prism
     # Coercion dtype for a binary operation, resolved once per execution.
     def coercion_target(left : Expr, right : Expr) : Arrow::DataType
       @types.coercion_target(left, right)
+    end
+  end
+
+  # State one verb call shares across the chunks it evaluates.
+  #
+  # Almost every expression is element-wise: `eval` sees one chunk and needs
+  # nothing else. Two things cannot be. `fill_null(strategy: :forward)` borrows
+  # the last valid value, which may live in an earlier chunk; `:backward` may
+  # borrow from a later one. The verbs build one of these per call — beside
+  # `TypeCache` and the CSE key set — so a node can reach the frame's other
+  # chunks without the frame itself.
+  #
+  # A node may only use it when its context reports a `chunk_index`. A derived
+  # batch (a group slice, a sorted batch) has none, so it is filled within
+  # itself: two groups are not one column.
+  class EvalState
+    getter batches : Array(Arrow::RecordBatch)
+
+    @types : TypeCache
+    @duplicates : Set(String)
+    @carry = {} of String => Arrow::ArrayBase
+    @filled = {} of String => Array(Arrow::ArrayBase)
+
+    def initialize(
+      @batches : Array(Arrow::RecordBatch),
+      @types : TypeCache,
+      @duplicates : Set(String),
+    )
+    end
+
+    # The last output chunk of a streaming expression.
+    def carry(key : String) : Arrow::ArrayBase?
+      @carry[key]?
+    end
+
+    def carry(key : String, chunk : Arrow::ArrayBase) : Arrow::ArrayBase
+      @carry[key] = chunk
+    end
+
+    # The per-chunk output of an expression that needs the whole column, once it
+    # has been computed.
+    def filled(key : String) : Array(Arrow::ArrayBase)?
+      @filled[key]?
+    end
+
+    def store(key : String, chunks : Array(Arrow::ArrayBase)) : Array(Arrow::ArrayBase)
+      @filled[key] = chunks
+    end
+
+    # `operand`'s chunks for every frame chunk, so one kernel call can see the
+    # whole column. `current` is reused at `index`, which is the chunk the
+    # caller already evaluated.
+    def chunks_of(operand : Expr, index : Int32, current : Arrow::ArrayBase) : Arrow::ChunkedArray
+      chunks = @batches.map_with_index do |batch, position|
+        next current if position == index
+
+        ctx = EvalContext.new(batch, @types, @duplicates, self, position)
+        Datums.array(ctx.evaluate(operand), ctx)
+      end
+
+      Arrow::ChunkedArray.new(chunks, current.data_type)
     end
   end
 
@@ -150,7 +222,10 @@ module Prism
   #   can a value this expression produces be null? It is the *only* place that
   #   question is answered, so an eager verb and the plan node mirroring it
   #   cannot disagree about a column's schema.
-  # - `eval` sees one chunk and never mutates its inputs.
+  # - `eval` sees one chunk and never mutates its inputs. The one exception reads
+  #   neighbouring rows through the `EvalState` its context carries
+  #   (`FillNullStrategy`), which keeps it a function of the frame, not of the
+  #   chunk.
   #
   # Expressions are classes, not structs, because nodes contain other nodes;
   # a struct hierarchy with recursive members would not compile.

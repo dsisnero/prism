@@ -21,9 +21,10 @@ module Prism
 
       types = TypeCache.new(@schema)
       duplicates = Cse.duplicate_keys([expr])
+      state = EvalState.new(@batches, types, duplicates)
 
-      filtered = @batches.map do |batch|
-        ctx = EvalContext.new(batch, types, duplicates)
+      filtered = @batches.map_with_index do |batch, chunk|
+        ctx = EvalContext.new(batch, types, duplicates, state, chunk)
         predicate = Datums.boolean_array(ctx.evaluate(expr), ctx)
         filter_batch(batch, predicate)
       end

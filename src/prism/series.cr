@@ -122,6 +122,38 @@ module Prism
       Series.new(@name, chunks, @dtype)
     end
 
+    # Replaces nulls with the previous (`:forward`) or next (`:backward`) valid
+    # value, keeping this column's dtype.
+    #
+    # The whole series is one column to the kernel, so the carry crosses chunk
+    # boundaries: `fill_null(strategy: :forward)` on a three-chunk series gives
+    # the same values as on the same rows in one chunk. A leading null
+    # (`:forward`) or trailing null (`:backward`) stays null.
+    #
+    # The dtype must have an `arrow-cr` fill kernel — numeric, temporal,
+    # boolean, string or binary. Anything else (a list, a struct, a dictionary,
+    # a run-end encoding) raises `Prism::DtypeError` naming the column, because
+    # this series asked for it specifically; the frame-wide verb skips it
+    # instead.
+    def fill_null(strategy : Symbol) : Series
+      FillNullStrategy.require_strategy(strategy)
+      unless FillNullStrategy.supported?(@dtype)
+        raise DtypeError.new(
+          "cannot fill #{@name.inspect} #{strategy} (#{@dtype}); fill_null " \
+          "supports numeric, temporal, boolean, string and binary columns"
+        )
+      end
+
+      column = Arrow::ChunkedArray.new(@chunks, @dtype)
+      filled = if strategy == :forward
+                 Arrow.fill_null_forward(column)
+               else
+                 Arrow.fill_null_backward(column)
+               end
+
+      Series.new(@name, filled.chunks, @dtype)
+    end
+
     # Whether each value is in `values`, as a boolean column — the mask form of
     # `Expr#is_in`, for `DataFrame#filter`:
     #

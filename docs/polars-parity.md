@@ -60,6 +60,7 @@ that is only Polars'.
 | Diff | `pl.col("x").diff(1)` | `col("x").diff(1)` |
 | Rank | `pl.col("x").rank()` | `col("x").rank` |
 | Fill nulls | `pl.col("x").fill_null(0)` | `col("x").fill_null(0)` (or the `df.fill_null(0)` verb) |
+| Fill nulls (strategy) | `pl.col("x").fill_null(strategy="forward")` | `col("x").fill_null(strategy: :forward)` (or `df.fill_null(strategy: :forward)`) |
 | Null mask | `pl.col("x").is_null()` | `col("x").is_null` |
 | Cast | `pl.col("x").cast(pl.Int64)` | `col("x").cast(Arrow::DataType.int64)` (strict by default; `strict: false` nulls instead of raising) |
 | Negate | `~expr` / `.not()` | `.not` (Crystal's `!` cannot be overloaded) |
@@ -106,6 +107,17 @@ the common mixed frame. Prism skips what it cannot fill — the wording its docs
 always used, "every column that can accept the value" — and the per-column form,
 `Series#fill_null` and `Expr#fill_null` are strict, so a mistake still surfaces
 whenever you name the column.
+
+**`fill_null` strategies are two, and they are spelled as symbols.** Polars'
+`fill_null` also takes `min`, `max`, `mean`, `zero` and `one`, and its
+`forward_fill`/`backward_fill` take a `limit`. Prism exposes `:forward` and
+`:backward` only — those are the two kernels `arrow-cr` ships — and no `limit`,
+so `fill_null(strategy: :sideways)` is an `ArgumentError` rather than a quiet
+no-op. A strategy fill is the **whole column's**, not the chunk's: a null run that
+crosses a chunk boundary is filled from the neighbouring chunk, so the answer does
+not depend on how a Parquet file happened to be batched. The frame-wide form
+skips columns with no kernel (a list, struct, dictionary or run-end column), the
+same rule the value form follows.
 
 **Duplicate column names are rejected, which is stricter than Polars in one
 place.** `rename` matches Polars (`DuplicateError` when the target name is taken),

@@ -108,6 +108,8 @@ describe "lazy verb parity" do
         "cast (named)"             => {frame.cast({"qty" => Arrow::DataType.float64}), frame.lazy.cast({"qty" => Arrow::DataType.float64})},
         "fill_null (value)"        => {frame.fill_null(0), frame.lazy.fill_null(0)},
         "fill_null (hash)"         => {frame.fill_null({"price" => 0.0}), frame.lazy.fill_null({"price" => 0.0})},
+        "fill_null (forward)"      => {frame.fill_null(strategy: :forward), frame.lazy.fill_null(strategy: :forward)},
+        "fill_null (backward)"     => {frame.fill_null(strategy: :backward), frame.lazy.fill_null(strategy: :backward)},
         "head"                     => {frame.head(2), frame.lazy.head(2)},
         "tail"                     => {frame.tail(2), frame.lazy.tail(2)},
         "slice"                    => {frame.slice(1, 2), frame.lazy.slice(1, 2)},
