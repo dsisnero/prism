@@ -56,7 +56,7 @@ that is only Polars'.
 | Trim | `.str.strip_chars()` / `_start()` / `_end()` | `str_trim` / `str_trim_start` / `str_trim_end` |
 | Variance / std | `pl.col("x").var()` / `.std()` | `col("x").variance` / `col("x").std` (Welford kernel) |
 | Date parts | `pl.col("d").dt.year()` … | `col("d").year` … (`date_part(:year)`) |
-| Shift | `pl.col("x").shift(1)` | `col("x").shift(1)` |
+| Shift | `pl.col("x").shift(1)` | `col("x").shift(1)` (the window is the column's, across chunks) |
 | Diff | `pl.col("x").diff(1)` | `col("x").diff(1)` |
 | Rank | `pl.col("x").rank()` | `col("x").rank` |
 | Fill nulls | `pl.col("x").fill_null(0)` | `col("x").fill_null(0)` (or the `df.fill_null(0)` verb) |

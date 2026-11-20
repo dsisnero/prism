@@ -326,11 +326,16 @@ module Prism
 
     # Moves values `offset` rows forward (negative moves them back), leaving
     # nulls where rows enter or leave the window.
+    #
+    # The window is the whole column's, not the chunk's: the first row of a chunk
+    # takes the last row of the previous chunk, so the answer does not depend on
+    # how the frame is chunked.
     def shift(offset : Int) : Expr
       Shift.new(self, offset.to_i64)
     end
 
-    # Difference from `offset` rows back: `self - self.shift(offset)`.
+    # Difference from `offset` rows back: `self - self.shift(offset)`, so it
+    # crosses chunk boundaries with `shift`.
     def diff(offset : Int = 1) : Expr
       self - shift(offset)
     end

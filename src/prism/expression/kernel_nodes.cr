@@ -386,6 +386,22 @@ module Prism
 
   # Moves values `offset` rows forward (or back, for a negative offset), leaving
   # nulls where rows enter or leave the window.
+  # Moves values `offset` rows (`shift` in Polars), leaving nulls where rows enter
+  # or leave the window.
+  #
+  # The window is the *column's*, not the chunk's: `shift(1)` on the first row of a
+  # chunk takes the last row of the previous chunk, so no value appears to enter
+  # at a chunk boundary. Like `FillNullStrategy` this node reads beyond the chunk
+  # in hand (see `Prism::EvalState`):
+  #
+  # - a positive offset streams: the carry is the last `offset` rows seen, so a
+  #   chunk costs one concat and one `Arrow.shift` over `offset + chunk` rows;
+  # - a negative offset borrows from rows that have not been read yet, so the
+  #   operand's column is shifted once, cached by `key`, and each chunk is handed
+  #   its slice.
+  #
+  # Outside a frame-wide verb there is no chunk position (a group slice, a sorted
+  # batch) and the shift applies within that batch.
   class Shift < Expr
     getter operand : Expr
     getter offset : Int64
@@ -416,7 +432,69 @@ module Prism
     end
 
     def eval(ctx : EvalContext) : Datum
-      Arrow.shift(Datums.array(ctx.evaluate(@operand), ctx), @offset)
+      array = Datums.array(ctx.evaluate(@operand), ctx)
+      return array if @offset == 0
+
+      state = ctx.state
+      index = ctx.chunk_index
+      return Arrow.shift(array, @offset) if state.nil? || index.nil?
+
+      @offset > 0 ? shift_right(state, array) : shift_left(state, index, array)
+    end
+
+    # The rows an offset back live in the chunks already seen, so the carry keeps
+    # the last `offset` of them. Handing the kernel `history + chunk` and taking
+    # the chunk's slice back is what keeps the work bounded by `offset + chunk`
+    # instead of growing with the frame: the leading nulls a shift inserts
+    # displace exactly `history.len` rows, whatever those rows hold.
+    private def shift_right(state : EvalState, chunk : Arrow::ArrayBase) : Arrow::ArrayBase
+      history = state.carry(key)
+      window = history ? Arrow.concat([history, chunk]) : chunk
+      shifted = Arrow.shift(window, @offset)
+      result = shifted.slice(window.len - chunk.len, chunk.len)
+
+      state.carry(key, tail_of(window, history_limit))
+      result
+    end
+
+    # A negative offset borrows from rows the verb has not evaluated yet, so no
+    # carry can see them: the operand's column is shifted once and cached.
+    private def shift_left(state : EvalState, index : Int32, chunk : Arrow::ArrayBase) : Arrow::ArrayBase
+      if filled = state.filled(key)
+        return filled[index]
+      end
+
+      column = state.chunks_of(@operand, index, chunk)
+      shifted = Arrow.shift(consolidate(column), @offset)
+      slices = [] of Arrow::ArrayBase
+      start = 0
+      column.chunks.each do |part|
+        slices << shifted.slice(start, part.len)
+        start += part.len
+      end
+
+      state.store(key, slices)[index]
+    end
+
+    # One array to shift. `Arrow.concat` copies, so a single-chunk column is used
+    # as it is.
+    private def consolidate(column : Arrow::ChunkedArray) : Arrow::ArrayBase
+      chunks = column.chunks
+      return chunks[0] if chunks.size == 1
+
+      Arrow.concat(chunks)
+    end
+
+    # A shift wider than `Int32` rows would need the whole frame as history
+    # anyway, and a column cannot hold more rows than that in one buffer.
+    private def history_limit : Int32
+      @offset > Int32::MAX ? Int32::MAX : @offset.to_i32
+    end
+
+    private def tail_of(window : Arrow::ArrayBase, limit : Int32) : Arrow::ArrayBase
+      return window if window.len <= limit
+
+      window.slice(window.len - limit, limit)
     end
 
     def to_s(io : IO) : Nil

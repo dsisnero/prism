@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-05.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(683 examples, ~30 s warm). The table below is the only place that tracks status;
+(704 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -50,9 +50,10 @@ run-end and wide-decimal dtypes, and the Phase 37 expression layer over the
 kernels `arrow-cr` already ships, and the Phase 38 case/trim expressions plus the
 `std`/`var` delegation, and the Phase 39 `fill_null(strategy:)` work — the first
 expression that reads neighbouring rows, which needed a per-execution
-`Prism::EvalState` and is the shape any future neighbour-reading verb
-(`shift`/`diff`/cumulative) must match. Phases 0–39 are closed apart from the
-cosmetic local folder rename.
+`Prism::EvalState` — and the Phase 40 `shift`/`diff` fix that used it (a chunk
+boundary started a new window, so `shift(1)` on `[1,2,3,4]` in two chunks came out
+`[nil,1,nil,3]`). Phases 0–40 are closed apart from the cosmetic local folder
+rename.
 
 **Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
 `ca106f2`: reconciliation batch 43 for `arrow-arith`'s `numeric.rs` plus the new
@@ -75,20 +76,7 @@ what the suite below was run against.
 
 **Next up, in order** (each is one atomic commit):
 
-1. **`shift`/`diff` read one chunk at a time** (Phase 40, the top item — it is a
-   wrong answer, not a missing verb). Measured after Phase 39 on `[1,2,3,4]` split
-   into two chunks:
-
-   ```text
-   col("v").shift(1)  -> [nil, 1, nil, 3]    whole-column answer: [nil, 1, 2, 3]
-   col("v").diff(1)   -> [nil, 1, nil, 1]    whole-column answer: [nil, 1, 1, 1]
-   ```
-
-   `Prism::EvalState` (Phase 39) is the mechanism: for a shift of `n` the carry is
-   the previous chunk's output, and its last `n` rows are the head of this one, so
-   the fix can stay streaming. `fill_null(strategy:)` is the shape the spec should
-   copy — a seeded reference over random frames with random chunk cuts.
-2. **Queued** — the `ca106f2` bump has no unclaimed kernels left
+1. **Queued** — the `ca106f2` bump has no unclaimed kernels left
    (`fill_null_forward/backward` became `fill_null(strategy:)` in Phase 39).
    What else is left:
    - Nothing else is open upstream: `arrow-cr.done.1–5` and
@@ -101,7 +89,7 @@ what the suite below was run against.
      `concat` with a non-null source).
    - **`CastOptions::Overflowing`** (§17): the third cast mode (wrapping) is the
      only one Polars has that Prism does not.
-3. **Upstream, in this order** (each is a report or a bumped dependency, not a
+2. **Upstream, in this order** (each is a report or a bumped dependency, not a
    Prism phase). `ca106f2` closed the string-case/trim and statistics parts of this
    list, `59381cd` closed the decimal-rank report and `fab3c36` closed the CSV
    reader report; what remains is:
@@ -122,17 +110,19 @@ what the suite below was run against.
      (bounded sort already, Phases 18/20), `mean`/`count` (at the floor), hash
      aggregates (Prism's one-pass grouped aggregation is faster), `pivot`/`melt`
      (shape, and a non-goal).
-4. **A new Prism phase starts from a probe.** The method that keeps finding real
+3. **A new Prism phase starts from a probe.** The method that keeps finding real
    bugs is one screen of calls across a surface the oracles do not reach — Phase
    27 probed dtypes, 28–30 verbs, 31 schemas, 32 the reader/writer round-trip, 33
    the IO options, 36 the dtypes `arrow-cr` gained later. Thinnest oracles now:
    `Series` verbs (no arithmetic, `sort`, `head`/`tail` — a feature gap rather than
    a failing case), typed frames (`define_schema` round-trips and `S::Row` against
    `DataFrame#rows`), and the new expression nodes under a *chunked* frame (every
-   kernel wrapper was exercised on a single batch — Phase 39 was the first to
-   check, and `shift`/`diff` are the known casualties, now item 1).
-5. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
-   26–39, one of which (`is_in`) came from a downstream report. The tag goes on
+   kernel wrapper was exercised on a single batch. Phase 39 was the first to
+   check, and Phase 40 fixed what it found; the rest of that surface — a strategy
+   fill or a window inside `group_by`, `filter` and the Parquet row filter — is
+   still unchecked).
+4. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
+   26–40, one of which (`is_in`) came from a downstream report. The tag goes on
    when a consumer needs it, not on a schedule.
 
 **Closed, do not re-open:** hash-based grouping. Measured twice. Before Phase 15
@@ -142,10 +132,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **683 examples**.
-`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**684**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**687**, ~1 min); with both
-set the suite is **688**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **704 examples**.
+`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**705**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**708**, ~1 min); with both
+set the suite is **709**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -162,7 +152,8 @@ round-trip oracle and `2220ccf` the status-block record; Phase 33 follows them,
 then `141889c` the lazy call shapes, `a83fe91` `cast(strict: false)`, `68f0143`
 the view/run-end/`Decimal256` values, `7be16ff` the kernel expressions, `8fffb0e`
 string case/trim plus `std`/`var`, `0b63ca6` the `arrow-cr` `fab3c36` bump, and
-`4d945d5` `fill_null(strategy:)` (Phase 39), which is the newest.
+`4d945d5` `fill_null(strategy:)` (Phase 39), then the Phase 40 window fix, which
+is the newest.
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -217,6 +208,7 @@ so a new feature starts from a clean tree.
 | 37 | Expressions over the kernels that already exist (string, temporal, shift/diff/rank) | **done** |
 | 38 | Use the kernels `ca106f2` landed: string case/trim, and `std`/`var` delegation | **done** |
 | 39 | `fill_null(strategy:)`, and the per-execution state that crosses chunks | **done** |
+| 40 | `shift`/`diff` window the column, not the chunk | **done** |
 
 ---
 
@@ -2867,6 +2859,64 @@ aggregate strategies and `limit` are recorded in §17.
   they are *column* operations with an expression spelling. The one asymmetry is
   deliberate: the frame-wide form skips what the kernel cannot fill (Phase 30's
   rule) while `Series`/`Expr` raise, because naming the column is a request.
+
+### Phase 40 — `shift`/`diff` window the column, not the chunk (done)
+
+The first bug Phase 39's own note predicted, and the reason the plan said to probe
+the kernel nodes on a *chunked* frame. Measured on `[1,2,3,4]` in two chunks:
+
+```text
+col("v").shift(1)  -> [nil, 1, nil, 3]    whole-column answer: [nil, 1, 2, 3]
+col("v").diff(1)   -> [nil, 1, nil, 1]    whole-column answer: [nil, 1, 1, 1]
+```
+
+Every row starts a new window at a chunk boundary, so a value appeared to enter
+from nowhere. The red state was `spec/prism/window_chunks_spec.cr`: 13 of 17
+examples failed, all of them cross-boundary ones.
+
+- [x] `Shift` uses `Prism::EvalState` instead of `Arrow.shift(chunk)`, and picks
+      the cheaper of the two shapes Phase 39 established. A **positive** offset
+      streams: the carry is the last `offset` rows seen, the kernel shifts
+      `history + chunk`, and the chunk's slice comes back — one concat plus one
+      `Arrow.shift` over `offset + chunk` rows per chunk, `offset` of extra memory.
+      A **negative** offset borrows from rows the verb has not evaluated yet, so
+      the operand's whole column is shifted once and cached by `key`, exactly like
+      a backward fill
+- [x] `diff` needed no code: it is `self - self.shift(offset)`, so it inherits the
+      window from `shift`. The spec pins it anyway, because the composition is the
+      contract
+- [x] `shift(0)` returns the operand's chunk untouched instead of asking the
+      kernel for a copy, and a shift wider than the frame nulls every row
+- [x] nested windows keep their own carries: `shift(1).shift(-1)`,
+      `shift(1).fill_null(strategy: :backward)` and `diff.fill_null(strategy:
+      :forward)` are all pinned on chunked frames
+
+**Acceptance:** `spec/prism/window_chunks_spec.cr` — both directions across one
+boundary and across several, a one-row-per-chunk frame (every row a boundary), a
+zero shift, an offset longer than the frame, nulls moving with the values, dtype
+and chunking preserved, a computed operand, a string column, `select` and `lazy`
+spellings, `diff` at one and two rows, the nested-window cases, and a seeded
+comparison of `shift(-3..3)` against a row-at-a-time reference over random frames
+cut into random chunks. Suite: 704 examples (709 with the compile and example
+specs).
+
+**Notes carried forward:**
+
+- **The bug was a missing spec, not a missing mechanism.** `shift` passed every
+  single-batch test anyone wrote, and the plan had already named "the new
+  expression nodes under a chunked frame" as the thinnest oracle. Phase 39 built
+  the mechanism and one probe found the casualty; the fix was then 60 lines.
+- **Two shapes, chosen by direction.** A forward-looking window cannot stream
+  without buffering the whole column, so a negative offset pays for it and a
+  positive one does not. The rule is the neighbour's side, not the verb's name:
+  the same split appears in `fill_null(strategy:)`.
+- **History is bounded by the offset, not the frame.** `history + chunk` is the
+  most the kernel ever sees, and the carry is trimmed back to `offset` rows, so a
+  thousand-chunk file costs one chunk's worth of state.
+- **`diff` is composition, and composition is what the tests watch.** There is no
+  `Diff` node to fix, which is either a strength (one change, both verbs) or a
+  trap (a future `diff` rewrite that bypasses `shift`). Pinning `diff`'s chunked
+  values is the guard.
 
 ## 13. Testing strategy
 

@@ -280,20 +280,28 @@ keys across a verb's expressions, and `EvalContext#evaluate` memoizes only the
 keys that occur more than once — the same saving as Polars' CSEE without
 rewriting the plan.
 
-Almost every expression is element-wise, and its `eval` sees one chunk. A
-strategy fill cannot be: `fill_null(strategy: :forward)` borrows the last valid
-value, which may live in an earlier chunk, and `:backward` may borrow from a later
-one. So a verb also builds one `Prism::EvalState` per call — beside `TypeCache`
-and the CSE key set — which the context carries along with the chunk's position
-in the frame. `:forward` stays streaming (the carry is the previous chunk's
-*output*, handed to `Arrow.fill_null_forward` together with the current chunk, so
-one chunk of memory and one kernel call per chunk); `:backward` evaluates the
-operand for the whole frame once, fills it with one `fill_null_backward` call and
-caches the per-chunk slices. A derived batch (a group slice, a sorted batch) has
-no position, so it is filled within itself — two groups are not one column.
-`shift`/`diff` predate that state and still read one chunk at a time, so they
-start a null run at every chunk boundary; `plans/plan.md`'s next-up item carries
-the measurement and the fix.
+Almost every expression is element-wise, and its `eval` sees one chunk. Two kinds
+of node cannot be. A strategy fill borrows the neighbouring *value*:
+`fill_null(strategy: :forward)` takes the last valid one, which may live in an
+earlier chunk, and `:backward` may borrow from a later one. A window borrows a
+neighbouring *row*: `col("x").shift(1)` reads the row before the chunk's first
+one, and `diff` is a shift. So a verb also builds one `Prism::EvalState` per call
+— beside `TypeCache` and the CSE key set — which the context carries along with
+the chunk's position in the frame.
+
+Each node then picks the cheaper of two shapes:
+
+- **streaming**, when the neighbour is behind: a forward fill's carry is the
+  previous chunk's *output*, handed to `Arrow.fill_null_forward` with the current
+  chunk; a positive shift's carry is the last `offset` rows, handed to
+  `Arrow.shift` as `history + chunk`. One chunk of memory, one kernel call per
+  chunk.
+- **whole-column**, when it is ahead: a backward fill and a negative shift cannot
+  know what the next chunk holds, so the operand is evaluated once for the frame,
+  the kernel runs once over the whole column, and the per-chunk slices are cached.
+
+A derived batch (a group slice, a sorted batch) has no position, so it is filled
+or shifted within itself — two groups are not one column.
 
 ### Nullability is a property of the expression
 
