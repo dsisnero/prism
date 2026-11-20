@@ -280,6 +280,38 @@ module Prism
     def same_as?(other : Expr) : Bool
       key == other.key
     end
+
+    # Whether a row's value depends only on that row's inputs.
+    #
+    # True for arithmetic, comparisons, the string and temporal kernels, `is_null`
+    # and friends. False for the three nodes that read neighbouring rows —
+    # `Shift` (and therefore `diff`), `FillNullStrategy` and `Rank` — because
+    # their answer for a row comes from another row.
+    #
+    # This is the rule predicate pushdown and the Parquet reader follow: a
+    # predicate that is not element-wise can only be evaluated on the whole
+    # column, so it stays in a `Filter` above the scan instead of being handed to
+    # a reader that sees a subset of rows (and a subset of columns) at a time.
+    #
+    # Derived from `children`, so a composite is honest without restating the
+    # rule per node: `col("x").shift(1) > 2` is a comparison, and its `element_wise?`
+    # is false because one operand is.
+    def element_wise? : Bool
+      children.all?(&.element_wise?)
+    end
+
+    # The first subexpression that reads neighbouring rows, for an error that
+    # names what cannot be pushed rather than only that something cannot.
+    def non_element_wise : Expr?
+      return nil if element_wise?
+
+      children.each do |child|
+        found = child.non_element_wise
+        return found if found
+      end
+
+      self
+    end
   end
 
   # The field an expression produces when it becomes a column.

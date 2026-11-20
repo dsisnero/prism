@@ -198,6 +198,31 @@ describe Prism::LazyFrame do
       plan.should contain("projection: [region, qty]")
     end
 
+    # A window reads the rows around the one it answers for, so the reader (which
+    # sees only the rows it decoded, one batch at a time) cannot evaluate it.
+    # Pushing *any* conjunct would also change the rows the window sees, so the
+    # whole filter stays above the scan.
+    it "keeps a window predicate above the scan" do
+      plan = Prism.scan_parquet(lazy_parquet_path)
+        .filter((col("qty") > lit(1_i64)) & (col("qty").shift(1) > lit(2_i64)))
+        .explain
+
+      plan.should contain("ScanParquet")
+      plan.should_not contain("predicate:")
+      plan.should contain("Filter and(gt(col:qty,lit:1),gt(shift(col:qty,1),lit:2))")
+    end
+
+    it "filters a window the same way lazily and eagerly" do
+      path = lazy_parquet_path
+      predicate = col("qty").shift(1) > lit(2_i64)
+
+      collected = Prism.scan_parquet(path).filter(predicate).collect
+      eager = Prism.read_parquet(path, batch_size: 2).filter(predicate)
+
+      collected["qty"].to_a.should eq(eager["qty"].to_a)
+      collected["qty"].to_a.should eq([4_i64, 5_i64])
+    end
+
     it "collects a set-membership scan with the same rows as the eager reader" do
       lazy = Prism.scan_parquet(lazy_parquet_path)
         .filter(col("region").is_in(["east"]))

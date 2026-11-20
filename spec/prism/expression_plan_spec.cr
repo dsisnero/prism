@@ -162,6 +162,38 @@ describe "expression execution" do
     end
   end
 
+  describe "evaluation count" do
+    # A comparison used to evaluate its computed operand twice: once inside the
+    # out-of-range literal fold, which only needed the dtype, and once for the
+    # kernel.
+    it "evaluates a comparison's operand once per chunk" do
+      counted = CountingExpr.new(col("a"))
+
+      CountingExpr.reset
+      Prism.from_arrow(plan_batch).select((counted > lit(1_i64)).alias("m"))
+      CountingExpr.evals.should eq(1)
+
+      CountingExpr.reset
+      chunked_plan_frame.select((counted > lit(1_i64)).alias("m"))
+      CountingExpr.evals.should eq(2)
+    end
+
+    # The same probe is what made a stateful operand (`shift`, a strategy fill)
+    # advance its carry twice per chunk, so a window predicate answered for the
+    # wrong rows.
+    it "evaluates a folded comparison's operand once" do
+      counted = CountingExpr.new(col("i8"))
+      frame = Prism.from_columns({i8: Arrow::PrimitiveArray(Int8).from_values([1_i8, 2_i8])})
+
+      CountingExpr.reset
+      frame.select((counted > lit(300_i64)).alias("m"))
+
+      # 300 does not fit Int8, so the comparison folds to a constant plus the
+      # operand's null mask — one evaluation, not two.
+      CountingExpr.evals.should eq(1)
+    end
+  end
+
   describe "filter fast paths" do
     it "returns the same batch when every row matches" do
       batch = plan_batch

@@ -140,6 +140,12 @@ module Prism
     private def push_down_filter(input : Plan::Node, expr : Expr) : Plan::Node
       case input
       when Plan::ScanParquet
+        # A window or a strategy fill answers for a row using its neighbours, and
+        # the reader sees only the rows it chose to decode, one batch at a time.
+        # Pushing *any* conjunct would also change the rows the rest of the
+        # predicate sees, so a filter holding one such conjunct stays here.
+        return Plan::Filter.new(input, expr) unless expr.element_wise?
+
         available = input.full_schema.fields.map(&.name)
         conjuncts = Plan.conjuncts(expr)
         pushable = conjuncts.select do |conjunct|

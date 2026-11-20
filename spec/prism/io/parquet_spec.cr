@@ -166,6 +166,29 @@ describe "Parquet IO" do
     end
   end
 
+  # The reader applies a predicate to the rows it chose to decode, one batch at a
+  # time: a window or a strategy fill would answer for the wrong rows, so it is
+  # refused rather than silently per-batch.
+  it "refuses a predicate that reads neighbouring rows" do
+    expect_raises(Prism::UnsupportedOperation, /shift\(col:qty,1\)/) do
+      Prism.read_parquet(parquet_io(SpecFrames.sales), predicate: col("qty").shift(1) > lit(2_i64))
+    end
+
+    expect_raises(Prism::UnsupportedOperation, /fill_null_forward/) do
+      Prism.read_parquet(
+        parquet_io(SpecFrames.sales),
+        predicate: col("qty").fill_null(strategy: :forward) > lit(2_i64),
+      )
+    end
+
+    expect_raises(Prism::UnsupportedOperation, /rank\(col:qty/) do
+      Prism.read_parquet(
+        parquet_io(SpecFrames.sales),
+        predicate: col("qty").rank <= lit(2_u32),
+      )
+    end
+  end
+
   it "exposes write_parquet on the frame as well" do
     io = IO::Memory.new
     SpecFrames.sales.write_parquet(io)

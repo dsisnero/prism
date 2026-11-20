@@ -69,6 +69,17 @@ module Prism
       raise ColumnNotFound.new(name, available) unless available.includes?(name)
     end
 
+    # A reader predicate runs over the rows this copy of the reader decoded — a
+    # row group at a time, and skipping groups its statistics rule out — so a
+    # window or a strategy fill would answer for the wrong rows. Refuse it here,
+    # naming the node, rather than returning quietly wrong values.
+    if predicate && (offender = predicate.non_element_wise)
+      raise UnsupportedOperation.new(
+        "predicate #{offender.key} reads neighbouring rows, so it cannot be " \
+        "pushed into a Parquet reader; filter the frame instead"
+      )
+    end
+
     read_set = ((requested || available) + predicate_columns).uniq
     builder.with_projection(
       Parquet::Arrow::ProjectionMask.columns(builder.parquet_schema, read_set)

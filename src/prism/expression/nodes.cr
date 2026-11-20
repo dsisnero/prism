@@ -200,14 +200,19 @@ module Prism
     #
     # Without this the safe cast turns the literal into null and the whole
     # comparison silently becomes null.
+    #
+    # The range comes from the operand's **dtype**, never from evaluating it: this
+    # used to materialize the operand to read `data_type` and then evaluate it
+    # again for the kernel, so a computed operand cost two evaluations per chunk
+    # and a stateful one (`shift`, a strategy fill) advanced its carry twice,
+    # answering for the wrong rows.
     private def fold_out_of_range(ctx : EvalContext) : Arrow::BooleanArray?
       return nil unless @op.comparison?
 
       literal, operand, op = literal_operand
       return nil unless (literal_side = literal) && (column_expr = operand)
 
-      column = Datums.array(ctx.evaluate(column_expr), ctx)
-      range = integer_range(column.data_type)
+      range = integer_range(column_expr.dtype(ctx.schema))
       return nil unless range
 
       number = integer_literal(literal_side)
@@ -226,7 +231,7 @@ module Prism
 
       Arrow.nullif(
         Datums.constant_boolean(constant, ctx),
-        Arrow.is_null(column),
+        Arrow.is_null(Datums.array(ctx.evaluate(column_expr), ctx)),
       ).as(Arrow::BooleanArray)
     end
 
@@ -707,6 +712,11 @@ module Prism
     # (`:backward`) keeps its nulls. So the flag is the operand's.
     def nullable?(schema : Arrow::Schema) : Bool
       @operand.nullable?(schema)
+    end
+
+    # A fill borrows another row's value, so it cannot be pushed into a reader.
+    def element_wise? : Bool
+      false
     end
 
     def eval(ctx : EvalContext) : Datum

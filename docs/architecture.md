@@ -273,7 +273,13 @@ instance) is a physical encoding rather than the column a caller means.
 Schema-dependent work happens **once per execution**, not once per chunk.
 `Prism::TypeCache` resolves output dtypes and coercion targets keyed by
 `Expr#key`; verbs build one and share it across every chunk's `EvalContext`.
-Polars achieves the same by compiling a physical expression once.
+Polars achieves the same by compiling a physical expression once. The same rule
+covers a node that needs to *know* a dtype to decide something: the
+out-of-range literal fold reads `operand.dtype(schema)`, never the operand's
+array. Probing by evaluating looks harmless for a column reference and is not:
+it costs a second evaluation of a computed operand per chunk, and for a node with
+per-execution state (`shift`, a strategy fill) it advances that state twice, so
+the comparison answers for the wrong rows.
 
 Repeated subexpressions are computed once per chunk. `Prism::Cse` counts canonical
 keys across a verb's expressions, and `EvalContext#evaluate` memoizes only the
@@ -302,6 +308,11 @@ Each node then picks the cheaper of two shapes:
 
 A derived batch (a group slice, a sorted batch) has no position, so it is filled
 or shifted within itself — two groups are not one column.
+
+`Expr#element_wise?` is the total predicate that says which nodes those are: it
+is true for a leaf, and otherwise the conjunction over `children`, so a comparison
+against a shift is not element-wise without restating the rule. Pushdown and the
+Parquet reader follow it (see the pass list above).
 
 ### Nullability is a property of the expression
 
@@ -475,7 +486,14 @@ Pass order, mirroring Polars:
 2. **Predicate pushdown** — `&`-conjuncts are split, each is pushed as far as it
    can go, and scan-compatible ones become `RowFilter` predicates. A projection
    is crossed only when every referenced column passes through as a bare `Col`;
-   a `WithColumn` blocks a predicate that reads the column it computes.
+   a `WithColumn` blocks a predicate that reads the column it computes. A
+   predicate that is not **element-wise** — one holding `shift`/`diff`, a
+   `fill_null(strategy:)` or a `rank`, which answer for a row using another row
+   (`Expr#element_wise?`) — pushes nothing at all, not even its row-local
+   conjuncts: the reader applies a predicate to the rows it chose to decode, so
+   pushing part of it would change the neighbours the rest sees. `read_parquet`'s
+   own `predicate:` refuses such an expression with
+   `Prism::UnsupportedOperation`, naming the node.
 3. **Projection pruning** — required columns flow down from the root; the scan
    keeps only those plus the columns its pushed predicates need. Unused
    `WithColumn` nodes disappear entirely, and unused aggregations are dropped.

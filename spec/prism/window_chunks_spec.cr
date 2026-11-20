@@ -179,6 +179,46 @@ describe "windows over windowed expressions" do
   end
 end
 
+describe "windows in predicates" do
+  # A comparison used to evaluate its operand twice (the out-of-range literal
+  # fold probed it), which advanced a window's carry twice per chunk and made the
+  # predicate answer for the wrong rows.
+  it "filters on a shifted comparison across chunks" do
+    kept = chunked_frame.filter(col("n").shift(1) > lit(2_i64))
+
+    values(kept).should eq([4_i64, 5_i64, 6_i64])
+  end
+
+  it "filters on a diff across chunks" do
+    batch = Arrow::RecordBatch.from_columns({
+      n: Arrow::Int64Array.from_values([1_i64, 5_i64, 3_i64, 9_i64, 2_i64, 8_i64]),
+    })
+    frame = split_frame(batch, {2, 2, 2})
+
+    kept = frame.filter(col("n").diff > lit(0_i64))
+
+    values(kept).should eq([5_i64, 9_i64, 8_i64])
+  end
+
+  it "filters on a strategy fill across chunks" do
+    batch = Arrow::RecordBatch.from_columns({
+      n: Arrow::Int64Array.from_nullable([nil, 2_i64, nil, 4_i64]),
+    })
+    frame = split_frame(batch, {2, 2})
+
+    # The fill crosses the boundary into chunk 2, which is what the predicate
+    # then answers for.
+    frame.with_column("f", col("n").fill_null(strategy: :forward))["f"].to_a
+      .should eq([nil, 2_i64, 2_i64, 4_i64])
+
+    # Rows keep their own values: row 2's `n` is still null, only the predicate
+    # saw the filled one.
+    kept = frame.filter(col("n").fill_null(strategy: :forward) > lit(1_i64))
+
+    values(kept).should eq([2_i64, nil, 4_i64])
+  end
+end
+
 # The reference the windows are checked against: one row at a time, over the
 # whole column, with no notion of a chunk.
 private def reference_shift(source : Array(Prism::Value), offset : Int32) : Array(Prism::Value)

@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-05.*
 
 **Start here:** `git status` (must be clean), then `make lint`, `make docs-lint`
-and `make test` (704 examples, ~30 s warm). The table below is the only place
+and `make test` (712 examples, ~30 s warm). The table below is the only place
 that tracks status; do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -52,8 +52,10 @@ kernels `arrow-cr` already ships, and the Phase 38 case/trim expressions plus th
 expression that reads neighbouring rows, which needed a per-execution
 `Prism::EvalState` — and the Phase 40 `shift`/`diff` fix that used it (a chunk
 boundary started a new window, so `shift(1)` on `[1,2,3,4]` in two chunks came out
-`[nil,1,nil,3]`). Phases 0–40 are closed apart from the cosmetic local folder
-rename.
+`[nil,1,nil,3]`), and the Phase 41 probe that followed it — comparisons evaluated
+a computed operand twice, which corrupted any stateful operand inside a
+comparison, and a windowed predicate was being pushed into the Parquet reader.
+Phases 0–41 are closed apart from the cosmetic local folder rename.
 
 **Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
 `ca106f2`: reconciliation batch 43 for `arrow-arith`'s `numeric.rs` plus the new
@@ -76,7 +78,14 @@ what the suite below was run against.
 
 **Next up, in order** (each is one atomic commit):
 
-1. **Queued** — the `ca106f2` bump has no unclaimed kernels left
+1. **`rank` windows the column** (Phase 42) — the last node of Phase 41's shape,
+   measured there: `col("v").rank` on `[5,1,4,2]` split into two chunks gives
+   `[2, 1, 2, 1]`, where one chunk gives `[4, 1, 3, 2]`. It cannot stream (a rank
+   needs every value), so the fix is the `:backward` fill's shape: evaluate the
+   operand's column once, `Arrow.rank` it, cache the per-chunk slices. The
+   pushdown guard from Phase 41 already keeps a rank predicate out of a reader,
+   so only the eager and lazy-`Filter` paths are wrong today.
+2. **Queued** — the `ca106f2` bump has no unclaimed kernels left
    (`fill_null_forward/backward` became `fill_null(strategy:)` in Phase 39).
    What else is left:
    - Nothing else is open upstream: `arrow-cr.done.1–5` and
@@ -89,7 +98,7 @@ what the suite below was run against.
      schema or a `concat` with a non-null source).
    - **`CastOptions::Overflowing`** (§17): the third cast mode (wrapping) is the
      only one Polars has that Prism does not.
-2. **Upstream, in this order** (each is a report or a bumped dependency, not a
+3. **Upstream, in this order** (each is a report or a bumped dependency, not a
    Prism phase). `ca106f2` closed the string-case/trim and statistics parts of this
    list, `59381cd` closed the decimal-rank report and `fab3c36` closed the CSV
    reader report; what remains is:
@@ -110,19 +119,20 @@ what the suite below was run against.
      (bounded sort already, Phases 18/20), `mean`/`count` (at the floor), hash
      aggregates (Prism's one-pass grouped aggregation is faster), `pivot`/`melt`
      (shape, and a non-goal).
-3. **A new Prism phase starts from a probe.** The method that keeps finding real
+4. **A new Prism phase starts from a probe.** The method that keeps finding real
    bugs is one screen of calls across a surface the oracles do not reach — Phase
    27 probed dtypes, 28–30 verbs, 31 schemas, 32 the reader/writer round-trip, 33
    the IO options, 36 the dtypes `arrow-cr` gained later. Thinnest oracles now:
    `Series` verbs (no arithmetic, `sort`, `head`/`tail` — a feature gap rather than
    a failing case), typed frames (`define_schema` round-trips and `S::Row` against
    `DataFrame#rows`), and the new expression nodes under a *chunked* frame (every
-   kernel wrapper was exercised on a single batch. Phase 39 was the first to
-   check, and Phase 40 fixed what it found; the rest of that surface — a strategy
-   fill or a window inside `group_by`, `filter` and the Parquet row filter — is
-   still unchecked).
-4. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
-   26–40, one of which (`is_in`) came from a downstream report. The tag goes on
+   kernel wrapper was exercised on a single batch. Phases 39–41 worked that
+   surface: a fill in a predicate, a window in a predicate, a window predicate in
+   a scan. A window inside `group_by` (where each batch is a *group slice*, so
+   filling within it is a deliberate choice rather than a bug) is the last corner
+   with no spec).
+5. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
+   26–41, one of which (`is_in`) came from a downstream report. The tag goes on
    when a consumer needs it, not on a schedule.
 
 **Closed, do not re-open:** hash-based grouping. Measured twice. Before Phase 15
@@ -133,10 +143,10 @@ hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
 **Gates:** `make lint`, `make docs-lint` and `make test` green. The suite is
-**704 examples** (~30 s warm).
-`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**705**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**708**, ~1 min); with both
-set the suite is **709**. Run both before a release.
+**712 examples** (~30 s warm).
+`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**713**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**716**, ~1 min); with both
+set the suite is **717**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -154,7 +164,7 @@ then `141889c` the lazy call shapes, `a83fe91` `cast(strict: false)`, `68f0143`
 the view/run-end/`Decimal256` values, `7be16ff` the kernel expressions, `8fffb0e`
 string case/trim plus `std`/`var`, `0b63ca6` the `arrow-cr` `fab3c36` bump, and
 `4d945d5` `fill_null(strategy:)` (Phase 39), then `4606ef3` the Phase 40 window
-fix, which is the newest.
+fix and the Phase 41 probe fixes, which are the newest.
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -210,6 +220,7 @@ so a new feature starts from a clean tree.
 | 38 | Use the kernels `ca106f2` landed: string case/trim, and `std`/`var` delegation | **done** |
 | 39 | `fill_null(strategy:)`, and the per-execution state that crosses chunks | **done** |
 | 40 | `shift`/`diff` window the column, not the chunk | **done** |
+| 41 | One evaluation per chunk, and no pushdown of windowed predicates | **done** |
 
 ---
 
@@ -2920,6 +2931,68 @@ specs).
   `Diff` node to fix, which is either a strength (one change, both verbs) or a
   trap (a future `diff` rewrite that bypasses `shift`). Pinning `diff`'s chunked
   values is the guard.
+
+### Phase 41 — one evaluation per chunk, no pushdown of windowed predicates (done)
+
+The probe the plan asked for ("a strategy fill or a window inside `group_by`,
+`filter` and the Parquet row filter") found two failures in one afternoon, and
+they compounded: the eager answer was wrong, and the lazy one was wrong
+differently.
+
+```text
+col("v").shift(1) > 2, v = [1..6] in three chunks
+  eager   filter -> [3, 4, 5, 6]        (whole-column answer: [4, 5, 6])
+  lazy    filter -> [4, 5, 6]           after pushdown, per reader batch
+  select  mask   -> [false, false, true, true, true, true]   (row 0 should be null)
+computed operand > literal, 2 chunks   -> 4 evaluations (two per chunk)
+```
+
+- [x] `Binary#fold_out_of_range` read the operand's **array** to learn its dtype
+      and then evaluated it again for the kernel. It now reads
+      `operand.dtype(schema)`, so every comparison evaluates a computed operand
+      once per chunk — and, more importantly, a stateful one (`shift`, a strategy
+      fill) no longer advances its carry twice and answers for the wrong rows
+- [x] `Expr#element_wise?` — true for a leaf, otherwise the conjunction over
+      `children` — with `Shift`, `FillNullStrategy` and `Rank` returning false.
+      `Expr#non_element_wise` names the first offending node for an error message
+- [x] predicate pushdown requires the **whole** predicate to be element-wise: a
+      window conjunct leaves every conjunct above the scan, because pushing the
+      row-local ones would change the rows the window sees
+- [x] `read_parquet(predicate:)` raises `Prism::UnsupportedOperation` naming the
+      node, since the reader applies a predicate to the rows it decoded, one batch
+      (and one row group) at a time
+- [x] `rank` is the third node of this shape and is **not** fixed here: it is
+      still computed per chunk, measured in the same probe as
+      `[2, 1, 2, 1]` for `[5, 1, 4, 2]` in two chunks where one chunk gives
+      `[4, 1, 3, 2]`. It is the first item in **Next up**; the pushdown guard
+      above already keeps it out of a reader
+
+**Acceptance:** `spec/prism/window_chunks_spec.cr` gains a "windows in predicates"
+block (shift, diff and a strategy fill, each on a chunked frame);
+`spec/prism/expression_plan_spec.cr` pins one evaluation per chunk for a
+comparison, in-range and folded; `spec/prism/io/parquet_spec.cr` pins the three
+refusals (shift, strategy fill, rank) and `spec/prism/lazy_spec.cr` pins that a
+mixed predicate leaves no `predicate:` line on the scan, with the plan showing the
+`Filter` above it and lazy agreeing with eager. Suite: 712 examples (717 with the
+compile and example specs).
+
+**Notes carried forward:**
+
+- **A probe that evaluates is not a probe.** The fold only needed `data_type`;
+  reaching it through `Datums.array(ctx.evaluate(...))` was invisible for a
+  `Col` (a hash lookup) and wrong for anything with state. The rule is now in the
+  architecture doc: ask `dtype`, never `eval`.
+- **Two bugs can cancel into "it looks fine".** The mask in that probe was wrong
+  at row 0 *and* row 2 for two reasons at once (double evaluation, then a null
+  compared as false), so reading one example would have suggested a smaller bug.
+  The seeded spec from Phase 40 is what made the shape obvious.
+- **Pushdown is all-or-nothing once a predicate reads neighbours.** Splitting
+  conjuncts is safe only because the reader's row set is a superset of the
+  filter's input; a window makes the *order and identity* of rows matter, so the
+  conservative rule is "keep the whole filter here".
+- **A refusal is only as good as its message.** `read_parquet` names the node
+  (`shift(col:qty,1)`) rather than the frame, so a caller can find the expression
+  that has to move into `DataFrame#filter`.
 
 ## 13. Testing strategy
 

@@ -431,6 +431,12 @@ module Prism
       @offset != 0 || @operand.nullable?(schema)
     end
 
+    # A row's shifted value is another row's, so this predicate cannot be handed
+    # to a reader that sees a subset of the rows.
+    def element_wise? : Bool
+      false
+    end
+
     def eval(ctx : EvalContext) : Datum
       array = Datums.array(ctx.evaluate(@operand), ctx)
       return array if @offset == 0
@@ -532,6 +538,11 @@ module Prism
     end
 
     def nullable?(schema : Arrow::Schema) : Bool
+      false
+    end
+
+    # A rank counts the rows around it, so it is not a row-local value.
+    def element_wise? : Bool
       false
     end
 
