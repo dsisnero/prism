@@ -163,6 +163,24 @@ describe "expression execution" do
   end
 
   describe "evaluation count" do
+    # The whole-column shape (a backward fill, a negative shift, a rank) computes
+    # the operand for every chunk on its first evaluation and caches the slices;
+    # asking the cache first is what stops the later chunks from computing the
+    # operand again only to throw it away.
+    it "evaluates a whole-column operand once per chunk" do
+      frame = chunked_plan_frame
+
+      {
+        "fill backward" => CountingExpr.new(col("a")).fill_null(strategy: :backward),
+        "shift left"    => CountingExpr.new(col("a")).shift(-1),
+        "rank"          => CountingExpr.new(col("a")).rank,
+      }.each do |label, expression|
+        CountingExpr.reset
+        frame.with_column("w", expression)
+        CountingExpr.evals.should eq(2), label
+      end
+    end
+
     # A comparison used to evaluate its computed operand twice: once inside the
     # out-of-range literal fold, which only needed the dtype, and once for the
     # kernel.

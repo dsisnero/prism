@@ -262,3 +262,100 @@ describe "shift matches a row-at-a-time reference" do
     end
   end
 end
+
+private def rank_batch(values : Array(Int64?)) : Arrow::RecordBatch
+  Arrow::RecordBatch.from_columns({n: Arrow::Int64Array.from_nullable(values)})
+end
+
+# Rank counts every value in the column, so the chunking must not show up at all:
+# the single-chunk answer is the definition, and every split has to match it.
+private def rank_agrees(values : Array(Int64?), cuts : Array(Int32)) : Nil
+  batch = rank_batch(values)
+  single = Prism.from_arrow(batch)
+  chunked = split_frame(batch, cuts)
+
+  %i[asc desc].each do |direction|
+    expression = direction == :desc ? col("n").rank(descending: true) : col("n").rank
+
+    expected = values(single.with_column("r", expression), "r")
+    actual = values(chunked.with_column("r", expression), "r")
+    actual.should eq(expected), "rank(#{direction}) over #{values.size} rows in #{cuts} chunks"
+  end
+end
+
+describe "rank across chunk boundaries" do
+  it "ranks the whole column, not each chunk" do
+    # [5,1] and [4,2] would rank as [2,1] + [2,1] if the window were the chunk.
+    rank_agrees([5_i64, 1_i64, 4_i64, 2_i64], [2, 2])
+
+    chunked = split_frame(rank_batch([5_i64, 1_i64, 4_i64, 2_i64]), {2, 2})
+    values(chunked.with_column("r", col("n").rank), "r").should eq([4_u32, 1_u32, 3_u32, 2_u32])
+  end
+
+  it "shares the highest rank across a boundary when values tie" do
+    batch = rank_batch([5_i64, 5_i64, 1_i64, 1_i64])
+    chunked = split_frame(batch, {2, 2})
+
+    # Ties take the highest of their ranks: the 5s are 3rd and 4th, the 1s 1st
+    # and 2nd.
+    values(chunked.with_column("r", col("n").rank), "r").should eq([4_u32, 4_u32, 2_u32, 2_u32])
+  end
+
+  it "keeps nulls last across a boundary" do
+    rank_agrees([nil, 3_i64, nil, 1_i64], [1, 3])
+    rank_agrees([nil, 3_i64, nil, 1_i64], [3, 1])
+  end
+
+  it "ranks descending the same way" do
+    batch = rank_batch([5_i64, 1_i64, 4_i64, 2_i64])
+    chunked = split_frame(batch, {2, 2})
+
+    values(chunked.with_column("r", col("n").rank(descending: true)), "r")
+      .should eq([1_u32, 4_u32, 2_u32, 3_u32])
+  end
+
+  it "ranks strings across chunks" do
+    batch = Arrow::RecordBatch.from_columns({
+      s: Arrow::StringArray.from_values(["b", "d", "a", "c"]),
+    })
+    frame = split_frame(batch, {1, 3})
+
+    values(frame.with_column("r", col("s").rank), "r").should eq([2_u32, 4_u32, 1_u32, 3_u32])
+  end
+
+  it "ranks the same in a projection and lazily" do
+    projected = chunked_frame.select(col("n").rank.alias("r"))
+    values(projected, "r").should eq([1_u32, 2_u32, 3_u32, 4_u32, 5_u32, 6_u32])
+
+    lazy = chunked_frame.lazy.with_column("r", col("n").rank)
+    lazy.schema.field_with_name("r").data_type.should eq(Arrow::DataType.uint32)
+    values(lazy.collect, "r").should eq([1_u32, 2_u32, 3_u32, 4_u32, 5_u32, 6_u32])
+  end
+
+  it "ranks a zero-row chunk" do
+    batch = rank_batch([3_i64, 1_i64, 2_i64])
+    batches = [batch.slice(0, 1), batch.slice(1, 0), batch.slice(1, 2)]
+
+    values(Prism.from_batches(batches).with_column("r", col("n").rank), "r")
+      .should eq([3_u32, 1_u32, 2_u32])
+  end
+
+  it "agrees with the single-chunk rank on seeded frames, whatever the chunking" do
+    rng = Random.new(42)
+
+    50.times do
+      size = 1 + rng.rand(10)
+      source = Array(Int64?).new(size) { rng.rand(4) == 0 ? nil : rng.rand(-10..10).to_i64 }
+
+      cuts = [] of Int32
+      remaining = size
+      while remaining > 0
+        take = 1 + rng.rand(Math.min(remaining, 3))
+        cuts << take
+        remaining -= take
+      end
+
+      rank_agrees(source, cuts)
+    end
+  end
+end

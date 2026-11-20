@@ -342,6 +342,10 @@ module Prism
 
     # Rank of each row in sorted order, ties sharing the highest rank. Every row
     # gets a rank, so the column is never null.
+    #
+    # A rank depends on every other value in the column, so the answer does not
+    # depend on how the frame is chunked: a chunk boundary is not a window
+    # boundary for it.
     def rank(*, descending : Bool = false) : Expr
       Rank.new(self, descending)
     end

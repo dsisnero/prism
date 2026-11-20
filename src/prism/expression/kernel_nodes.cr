@@ -438,11 +438,16 @@ module Prism
     end
 
     def eval(ctx : EvalContext) : Datum
-      array = Datums.array(ctx.evaluate(@operand), ctx)
-      return array if @offset == 0
-
       state = ctx.state
       index = ctx.chunk_index
+      if @offset < 0 && state && index
+        if cached = state.cached_chunk(key, index)
+          return cached
+        end
+      end
+
+      array = Datums.array(ctx.evaluate(@operand), ctx)
+      return array if @offset == 0
       return Arrow.shift(array, @offset) if state.nil? || index.nil?
 
       @offset > 0 ? shift_right(state, array) : shift_left(state, index, array)
@@ -466,12 +471,8 @@ module Prism
     # A negative offset borrows from rows the verb has not evaluated yet, so no
     # carry can see them: the operand's column is shifted once and cached.
     private def shift_left(state : EvalState, index : Int32, chunk : Arrow::ArrayBase) : Arrow::ArrayBase
-      if filled = state.filled(key)
-        return filled[index]
-      end
-
       column = state.chunks_of(@operand, index, chunk)
-      shifted = Arrow.shift(consolidate(column), @offset)
+      shifted = Arrow.shift(EvalState.consolidate(column), @offset)
       slices = [] of Arrow::ArrayBase
       start = 0
       column.chunks.each do |part|
@@ -480,15 +481,6 @@ module Prism
       end
 
       state.store(key, slices)[index]
-    end
-
-    # One array to shift. `Arrow.concat` copies, so a single-chunk column is used
-    # as it is.
-    private def consolidate(column : Arrow::ChunkedArray) : Arrow::ArrayBase
-      chunks = column.chunks
-      return chunks[0] if chunks.size == 1
-
-      Arrow.concat(chunks)
     end
 
     # A shift wider than `Int32` rows would need the whole frame as history
@@ -513,6 +505,16 @@ module Prism
   # Ties share the highest of their ranks and leave gaps, nulls take the last
   # rank (the kernel's `nulls_first: false`), and every row gets a rank — so the
   # column is never null whatever the operand's nullability.
+  #
+  # The rank is the *column's*: a value's rank depends on every other value, so
+  # chunking must not show up in the answer. There is no carry to stream the way
+  # a fill or a shift has (the neighbour is not `offset` rows away, it is
+  # anywhere), so this is always the whole-column shape: the operand is evaluated
+  # once for the frame, ranked by one `Arrow.rank`, and each chunk is handed its
+  # slice (`Prism::EvalState`).
+  #
+  # Outside a frame-wide verb there is no chunk position (a group slice, a sorted
+  # batch) and the rank applies within that batch.
   class Rank < Expr
     getter operand : Expr
     getter? descending : Bool
@@ -547,10 +549,33 @@ module Prism
     end
 
     def eval(ctx : EvalContext) : Datum
-      array = KernelArgs.decode(Datums.array(ctx.evaluate(@operand), ctx))
+      state = ctx.state
+      index = ctx.chunk_index
+      if state && index
+        if cached = state.cached_chunk(key, index)
+          return cached
+        end
+      end
+
+      array = Datums.array(ctx.evaluate(@operand), ctx)
+      return rank_array(array) if state.nil? || index.nil?
+
+      column = state.chunks_of(@operand, index, array)
+      ranked = rank_array(EvalState.consolidate(column))
+      slices = [] of Arrow::ArrayBase
+      start = 0
+      column.chunks.each do |part|
+        slices << ranked.slice(start, part.len)
+        start += part.len
+      end
+
+      state.store(key, slices)[index]
+    end
+
+    private def rank_array(array : Arrow::ArrayBase) : Arrow::ArrayBase
       options = Arrow::SortOptions.new(@descending, false)
       Arrow::PrimitiveArray(UInt32).from_values(
-        Arrow.rank(array, options)
+        Arrow.rank(KernelArgs.decode(array), options)
       ).as(Arrow::ArrayBase)
     end
 

@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-05.*
 
 **Start here:** `git status` (must be clean), then `make lint`, `make docs-lint`
-and `make test` (712 examples, ~30 s warm). The table below is the only place
+and `make test` (721 examples, ~30 s warm). The table below is the only place
 that tracks status; do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -54,8 +54,9 @@ expression that reads neighbouring rows, which needed a per-execution
 boundary started a new window, so `shift(1)` on `[1,2,3,4]` in two chunks came out
 `[nil,1,nil,3]`), and the Phase 41 probe that followed it — comparisons evaluated
 a computed operand twice, which corrupted any stateful operand inside a
-comparison, and a windowed predicate was being pushed into the Parquet reader.
-Phases 0–41 are closed apart from the cosmetic local folder rename.
+comparison, and a windowed predicate was being pushed into the Parquet reader —
+then the Phase 42 `rank` fix, the last node of that shape. Phases 0–42 are closed
+apart from the cosmetic local folder rename.
 
 **Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
 `ca106f2`: reconciliation batch 43 for `arrow-arith`'s `numeric.rs` plus the new
@@ -78,14 +79,7 @@ what the suite below was run against.
 
 **Next up, in order** (each is one atomic commit):
 
-1. **`rank` windows the column** (Phase 42) — the last node of Phase 41's shape,
-   measured there: `col("v").rank` on `[5,1,4,2]` split into two chunks gives
-   `[2, 1, 2, 1]`, where one chunk gives `[4, 1, 3, 2]`. It cannot stream (a rank
-   needs every value), so the fix is the `:backward` fill's shape: evaluate the
-   operand's column once, `Arrow.rank` it, cache the per-chunk slices. The
-   pushdown guard from Phase 41 already keeps a rank predicate out of a reader,
-   so only the eager and lazy-`Filter` paths are wrong today.
-2. **Queued** — the `ca106f2` bump has no unclaimed kernels left
+1. **Queued** — the `ca106f2` bump has no unclaimed kernels left
    (`fill_null_forward/backward` became `fill_null(strategy:)` in Phase 39).
    What else is left:
    - Nothing else is open upstream: `arrow-cr.done.1–5` and
@@ -98,7 +92,7 @@ what the suite below was run against.
      schema or a `concat` with a non-null source).
    - **`CastOptions::Overflowing`** (§17): the third cast mode (wrapping) is the
      only one Polars has that Prism does not.
-3. **Upstream, in this order** (each is a report or a bumped dependency, not a
+2. **Upstream, in this order** (each is a report or a bumped dependency, not a
    Prism phase). `ca106f2` closed the string-case/trim and statistics parts of this
    list, `59381cd` closed the decimal-rank report and `fab3c36` closed the CSV
    reader report; what remains is:
@@ -119,7 +113,7 @@ what the suite below was run against.
      (bounded sort already, Phases 18/20), `mean`/`count` (at the floor), hash
      aggregates (Prism's one-pass grouped aggregation is faster), `pivot`/`melt`
      (shape, and a non-goal).
-4. **A new Prism phase starts from a probe.** The method that keeps finding real
+3. **A new Prism phase starts from a probe.** The method that keeps finding real
    bugs is one screen of calls across a surface the oracles do not reach — Phase
    27 probed dtypes, 28–30 verbs, 31 schemas, 32 the reader/writer round-trip, 33
    the IO options, 36 the dtypes `arrow-cr` gained later. Thinnest oracles now:
@@ -128,11 +122,12 @@ what the suite below was run against.
    `DataFrame#rows`), and the new expression nodes under a *chunked* frame (every
    kernel wrapper was exercised on a single batch. Phases 39–41 worked that
    surface: a fill in a predicate, a window in a predicate, a window predicate in
-   a scan. A window inside `group_by` (where each batch is a *group slice*, so
-   filling within it is a deliberate choice rather than a bug) is the last corner
-   with no spec).
-5. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
-   26–41, one of which (`is_in`) came from a downstream report. The tag goes on
+   a scan, and all three non-element-wise nodes against a chunked frame. A window
+   inside `group_by` — where each batch is a *group slice*, so filling or
+   ranking within it is a deliberate choice rather than a bug — is the last
+   corner with no spec).
+4. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
+   26–42, one of which (`is_in`) came from a downstream report. The tag goes on
    when a consumer needs it, not on a schedule.
 
 **Closed, do not re-open:** hash-based grouping. Measured twice. Before Phase 15
@@ -143,10 +138,10 @@ hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
 **Gates:** `make lint`, `make docs-lint` and `make test` green. The suite is
-**712 examples** (~30 s warm).
-`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**713**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**716**, ~1 min); with both
-set the suite is **717**. Run both before a release.
+**721 examples** (~30 s warm).
+`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**722**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**725**, ~1 min); with both
+set the suite is **726**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -164,7 +159,8 @@ then `141889c` the lazy call shapes, `a83fe91` `cast(strict: false)`, `68f0143`
 the view/run-end/`Decimal256` values, `7be16ff` the kernel expressions, `8fffb0e`
 string case/trim plus `std`/`var`, `0b63ca6` the `arrow-cr` `fab3c36` bump, and
 `4d945d5` `fill_null(strategy:)` (Phase 39), then `4606ef3` the Phase 40 window
-fix and `02ec24b` the Phase 41 probe fixes, which are the newest.
+fix, `02ec24b` the Phase 41 probe fixes and the Phase 42 rank fix, which are the
+newest.
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -221,6 +217,7 @@ so a new feature starts from a clean tree.
 | 39 | `fill_null(strategy:)`, and the per-execution state that crosses chunks | **done** |
 | 40 | `shift`/`diff` window the column, not the chunk | **done** |
 | 41 | One evaluation per chunk, and no pushdown of windowed predicates | **done** |
+| 42 | `rank` ranks the column, not the chunk | **done** |
 
 ---
 
@@ -2993,6 +2990,71 @@ compile and example specs).
 - **A refusal is only as good as its message.** `read_parquet` names the node
   (`shift(col:qty,1)`) rather than the frame, so a caller can find the expression
   that has to move into `DataFrame#filter`.
+
+### Phase 42 — `rank` ranks the column, not the chunk (done)
+
+The last node of Phase 41's shape, measured there and fixed here:
+
+```text
+col("v").rank on [5,1,4,2] in two chunks -> [2, 1, 2, 1]
+                                    one chunk -> [4, 1, 3, 2]
+col("v").rank on [1..6] in three chunks   -> [1, 2, 1, 2, 1, 2]
+```
+
+Red state: 8 of the 9 examples in the new `rank across chunk boundaries` block
+failed.
+
+- [x] `Rank` takes the whole-column shape: the operand is evaluated once for the
+      frame, `Arrow.rank` runs once over the consolidated column, and the
+      per-chunk slices are cached by `key` (which carries `,desc`). A rank has no
+      bounded carry to stream — a value's position depends on all the others — so
+      unlike a shift there is no streaming variant to choose
+- [x] `EvalState.consolidate` is now shared: `Shift`'s negative offset and `Rank`
+      both needed "one array from a chunked column", and it is one helper rather
+      than two copies
+- [x] **the whole-column nodes ask the cache before evaluating.** Every one of
+      them evaluated its operand on *each* chunk and then returned a cached slice
+      for all but the first, so a computed operand (`(a * b).rank`, a backward
+      fill over an expression) cost a full evaluation per chunk for nothing.
+      `EvalState#cached_chunk` is the early return, in `FillNullStrategy`,
+      `Shift` and `Rank`; the spec pins two evaluations for two chunks, where
+      before it was three
+- [x] `rank` inside a group slice (a derived batch) still ranks within that
+      batch, which is what a per-group rank means; the pushdown guard from Phase
+      41 keeps a rank predicate out of a reader
+
+**Acceptance:** `spec/prism/window_chunks_spec.cr` gains a `rank across chunk
+boundaries` block — the whole-column case spelled out (`[4,1,3,2]`), ties sharing
+the highest rank across a boundary, nulls last, descending, strings, `select` and
+lazy spellings, a zero-row chunk in the middle, and a seeded comparison that holds
+the single-chunk rank as the definition over random splits.
+`spec/prism/expression_plan_spec.cr` pins the cache-first evaluation count for all
+three whole-column nodes. Suite: 721 examples (726 with the compile and example
+specs).
+
+**Notes carried forward:**
+
+- **Three nodes, two shapes, one state.** `fill_null(strategy:)`, `shift` and
+  `rank` are now the complete set of non-element-wise nodes, and each picks
+  streaming or whole-column by where its neighbour lives. `Expr#element_wise?`
+  names the set for pushdown; `Prism::EvalState` gives each node its own carry or
+  cache by `key`. A fourth node only has to stay inside those two facts.
+- **The reference is the definition.** Rank does not depend on chunking at all,
+  so "the single-chunk answer" *is* the oracle — no second implementation to
+  drift. The seeded spec still spells out ties and nulls, because those are the
+  rules a per-chunk implementation gets wrong quietly.
+- **Duplication showed up on the second use, not the first.** `Shift` had a
+  private `consolidate` for one phase; the second caller moved it to `EvalState`
+  instead of being copied, which is where the "one array from a chunked column"
+  rule belongs.
+- **The zero-row chunk is the cheap edge case.** A chunk that holds no rows still
+  advances the slice offsets, so it is the shortest way to catch an offset that
+  is computed from `chunks.first.len` instead of accumulated.
+- **A cache read is cheaper than an evaluation, but only if you read it first.**
+  The whole-column shape evaluated the operand at the top of `eval` and consulted
+  the cache afterwards, which is the wrong order for every chunk but the first.
+  The counting spec found it in the phase that added the third node, which is when
+  the pattern stopped being one-off.
 
 ## 13. Testing strategy
 

@@ -127,6 +127,14 @@ module Prism
       @filled[key] = chunks
     end
 
+    # The already-computed chunk of a whole-column expression, if this execution
+    # has one. A node asks *before* evaluating its operand: the first evaluation
+    # computes every chunk, and the rest of the frame must not recompute an
+    # operand it is about to throw away.
+    def cached_chunk(key : String, index : Int32) : Arrow::ArrayBase?
+      @filled[key]?.try(&.[index])
+    end
+
     # `operand`'s chunks for every frame chunk, so one kernel call can see the
     # whole column. `current` is reused at `index`, which is the chunk the
     # caller already evaluated.
@@ -139,6 +147,16 @@ module Prism
       end
 
       Arrow::ChunkedArray.new(chunks, current.data_type)
+    end
+
+    # One array from a chunked column, for the kernels that need every row at
+    # once (`Arrow.rank`, a shift that borrows from later rows). `Arrow.concat`
+    # copies, so a single-chunk column is used as it is.
+    def self.consolidate(column : Arrow::ChunkedArray) : Arrow::ArrayBase
+      chunks = column.chunks
+      return chunks[0] if chunks.size == 1
+
+      Arrow.concat(chunks)
     end
   end
 

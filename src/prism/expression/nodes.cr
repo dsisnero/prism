@@ -720,9 +720,15 @@ module Prism
     end
 
     def eval(ctx : EvalContext) : Datum
-      array = Datums.array(ctx.evaluate(@operand), ctx)
       state = ctx.state
       index = ctx.chunk_index
+      if state && index
+        if cached = state.cached_chunk(key, index)
+          return cached
+        end
+      end
+
+      array = Datums.array(ctx.evaluate(@operand), ctx)
       return fill_within(array) if state.nil? || index.nil?
 
       if @strategy == :forward
@@ -746,15 +752,13 @@ module Prism
       Arrow.fill_null_forward(combined).chunks[1]
     end
 
+    # Runs on the first evaluation for this key; `eval` answers the later chunks
+    # from the cache.
     private def fill_backward(
       state : EvalState,
       index : Int32,
       chunk : Arrow::ArrayBase,
     ) : Arrow::ArrayBase
-      if filled = state.filled(key)
-        return filled[index]
-      end
-
       column = state.chunks_of(@operand, index, chunk)
       state.store(key, Arrow.fill_null_backward(column).chunks)[index]
     end
