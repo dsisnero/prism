@@ -163,8 +163,8 @@ string case/trim plus `std`/`var`, `0b63ca6` the `arrow-cr` `fab3c36` bump, and
 fix, `02ec24b` the Phase 41 probe fixes, `613e306` the Phase 42 rank fix,
 `4c4e7dd` the Phase 43 grouped-window fix, `8490857` the Phase 44 nullability
 work, `4adaa0e` the Phase 45 Series verbs, `e87ec88` the Phase 46 fold fix,
-`0931a2d` the Phase 47 typed-frame validation and the Phase 48 `concat` union,
-which are the newest.
+`0931a2d` the Phase 47 typed-frame validation and `1051bf1` the Phase 48 `concat`
+union, which are the newest.
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
