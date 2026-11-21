@@ -743,14 +743,22 @@ source schema, which declares non-nullable columns that the join nulls. The join
 therefore rebuilds the batch against a relaxed schema and restores precise
 nullability when composing the result.
 
-`Prism.concat` stacks frames vertically (names and dtypes must match; nullability
-only for a frame that carries rows, since a zero-row frame cannot violate a
-non-null column) and `hstack` places columns side by side (row counts must match,
+`Prism.concat` stacks frames vertically (names, dtypes and field metadata must
+match, and nullability is **unioned** — a column is nullable when any input that
+carries rows is) and `hstack` places columns side by side (row counts must match,
 names must not collide). Both collapse to a single batch, since combining is the
-point. The strictness is Prism's, not Arrow's: `concat_batches` takes the caller's
-schema and only requires the arrays' types to match, so it would happily stack a
-nullable column into a non-null field — Prism refuses that frame instead, because
-the result would claim a contract the data breaks.
+point.
+
+The union is what Arrow permits and Polars never has to decide: a nullable field
+may hold no nulls (`RecordBatch.try_new` only rejects nulls under a *non*-nullable
+field), `concat_batches` takes the caller's schema, and Polars' `Field` carries
+no nullability at all — its `concat` reconciles names and dtypes only
+(`vertical_relaxed` adds dtype supertypes). Refusing a nullability difference was
+the stricter rule, and after Phase 44 made aggregates over full columns non-null
+it rejected an ordinary pipeline: appending a computed non-null column to the
+same column read from a file. The reverse direction would still be refused,
+because a non-null output over nullable input claims a contract the data breaks;
+the union never does.
 
 ## Distinct
 

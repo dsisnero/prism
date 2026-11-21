@@ -280,6 +280,66 @@ describe Prism::DataFrame do
   end
 
   describe "Prism.concat" do
+    # Arrow allows a nullable field to hold no nulls (`RecordBatch.new` only
+    # rejects the other direction), and Polars has no schema-level nullability to
+    # reconcile at all. So a column is nullable when *any* input is nullable:
+    # refusing the mix made a computed non-null column unappendable to the same
+    # column read from a file.
+    it "unions nullability instead of refusing the mix" do
+      nonnull = Prism.from_columns({v: Arrow::Int64Array.from_values([1_i64, 2_i64])})
+      nullable = Prism.from_columns({v: Arrow::Int64Array.from_nullable([3_i64, nil])})
+
+      combined = Prism.concat([nonnull, nullable])
+      combined.schema.field_with_name("v").nullable?.should be_true
+      combined["v"].to_a.should eq([1_i64, 2_i64, 3_i64, nil])
+
+      reversed = Prism.concat([nullable, nonnull])
+      reversed.schema.should eq(combined.schema)
+      reversed["v"].to_a.should eq([3_i64, nil, 1_i64, 2_i64])
+    end
+
+    it "lets a non-null aggregate join its nullable twin" do
+      # Phase 44 made the first frame's fields non-null; a file read gives the
+      # second. Concatenating the two results is the pipeline this used to refuse.
+      full = Prism.from_columns({
+        k: Arrow::StringArray.from_values(["a", "b"]),
+        v: Arrow::Int64Array.from_values([1_i64, 2_i64]),
+      }).group_by("k").aggregate(total: col("v").sum)
+      gaps = Prism.from_columns({
+        k: Arrow::StringArray.from_values(["a", "b"]),
+        v: Arrow::Int64Array.from_nullable([3_i64, nil]),
+      }).group_by("k").aggregate(total: col("v").sum)
+
+      full.schema.field_with_name("total").nullable?.should be_false
+      gaps.schema.field_with_name("total").nullable?.should be_true
+
+      combined = Prism.concat([full, gaps])
+
+      combined.row_count.should eq(4)
+      combined.schema.field_with_name("total").nullable?.should be_true
+      combined["total"].to_a.should eq([1_i64, 2_i64, 3_i64, nil])
+    end
+
+    it "keeps a column non-null when every input is" do
+      full = Prism.from_columns({v: Arrow::Int64Array.from_values([1_i64])})
+      also_full = Prism.from_columns({v: Arrow::Int64Array.from_values([2_i64])})
+
+      Prism.concat([full, also_full]).schema.field_with_name("v").nullable?.should be_false
+    end
+
+    it "still rejects a field whose metadata differs" do
+      marked = Arrow::Schema.new([
+        Arrow::Field.new("v", Arrow::DataType.int64, false)
+          .with_metadata(Arrow::Metadata.from([{"unit", "ms"}])),
+      ])
+      plain = Arrow::Schema.new([Arrow::Field.new("v", Arrow::DataType.int64, false)])
+      array = Arrow::Int64Array.from_values([1_i64]).as(Arrow::ArrayBase)
+
+      left = Prism::DataFrame.new(marked, [Arrow::RecordBatch.try_new(marked, [array])])
+      right = Prism::DataFrame.new(plain, [Arrow::RecordBatch.try_new(plain, [array])])
+
+      expect_raises(Prism::SchemaError, /metadata/) { Prism.concat([left, right]) }
+    end
     it "stacks frames vertically" do
       combined = Prism.concat([join_left, join_left])
 

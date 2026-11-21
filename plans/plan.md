@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-05.*
 
 **Start here:** `git status` (must be clean), then `make lint`, `make docs-lint`
-and `make test` (774 examples, ~30 s warm). The table below is the only place
+and `make test` (778 examples, ~30 s warm). The table below is the only place
 that tracks status; do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -59,9 +59,10 @@ then the Phase 42 `rank` fix, the last node of that shape, the Phase 43
 grouped-window fix, the Phase 44 `group_by` nullability work that a DeepWiki pass
 over `polars-plan`'s `AggExpr::field` settled, the Phase 45 `Series` verbs, which
 route through the expression layer, the Phase 46 fold fix that a research pass
-over Crystal's own overflow rules found, and the Phase 47 typed-frame validation
-fix that a Kotlin DataFrame comparison settled. Phases 0–47 are closed apart from
-the cosmetic local folder rename.
+over Crystal's own overflow rules found, the Phase 47 typed-frame validation fix
+that a Kotlin DataFrame comparison settled, and the Phase 48 `concat` nullability
+union that Phase 44's tightening exposed. Phases 0–48 are closed apart from the
+cosmetic local folder rename.
 
 **Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
 `ca106f2`: reconciliation batch 43 for `arrow-arith`'s `numeric.rs` plus the new
@@ -115,7 +116,9 @@ what the suite below was run against.
      (bounded sort already, Phases 18/20), `mean`/`count` (at the floor), hash
      aggregates (Prism's one-pass grouped aggregation is faster), `pivot`/`melt`
      (shape, and a non-goal).
-3. **A new Prism phase starts from a probe, and the named list is empty.** The
+3. **A new Prism phase starts from a probe, and the named list is empty** — with
+   one standing rule from Phase 48: a phase that tightens a schema claim has to
+   re-check the verbs that compare schemas (`concat`, `hstack`, `join`). The
    method that keeps finding real bugs is one screen of calls across a surface the
    oracles do not reach: Phase 27 probed dtypes, 28–30 verbs, 31 schemas, 32 the
    reader/writer round-trip, 33 the IO options, 36 the dtypes `arrow-cr` gained
@@ -125,7 +128,7 @@ what the suite below was run against.
    `arrow-cr` gains, a verb combination nobody has tried, or a measurement that
    disagrees with a claim in §14.
 4. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
-   26–47, one of which (`is_in`) came from a downstream report. The tag goes on
+   26–48, one of which (`is_in`) came from a downstream report. The tag goes on
    when a consumer needs it, not on a schedule.
 
 **Closed, do not re-open:** hash-based grouping. Measured twice. Before Phase 15
@@ -136,10 +139,10 @@ hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
 **Gates:** `make lint`, `make docs-lint` and `make test` green. The suite is
-**774 examples** (~30 s warm).
-`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**775**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**778**, ~1 min); with both
-set the suite is **779**. Run both before a release.
+**778 examples** (~30 s warm).
+`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**779**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**782**, ~1 min); with both
+set the suite is **783**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -159,8 +162,9 @@ string case/trim plus `std`/`var`, `0b63ca6` the `arrow-cr` `fab3c36` bump, and
 `4d945d5` `fill_null(strategy:)` (Phase 39), then `4606ef3` the Phase 40 window
 fix, `02ec24b` the Phase 41 probe fixes, `613e306` the Phase 42 rank fix,
 `4c4e7dd` the Phase 43 grouped-window fix, `8490857` the Phase 44 nullability
-work, `4adaa0e` the Phase 45 Series verbs, `e87ec88` the Phase 46 fold fix and
-`0931a2d` the Phase 47 typed-frame validation, which are the newest.
+work, `4adaa0e` the Phase 45 Series verbs, `e87ec88` the Phase 46 fold fix,
+`0931a2d` the Phase 47 typed-frame validation and the Phase 48 `concat` union,
+which are the newest.
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -223,6 +227,7 @@ so a new feature starts from a clean tree.
 | 45 | `Series` arithmetic, `sort`, `head`/`tail`, all through the expression layer | **done** |
 | 46 | Integer sums wrap in the per-chunk fold, so chunking cannot change the total | **done** |
 | 47 | Typed frames validate what a row decodes to, not the exact dtype | **done** |
+| 48 | `concat` unions nullability instead of refusing the mix | **done** |
 
 ---
 
@@ -3423,6 +3428,72 @@ not in the model, which settled the question in favour of `accepts?`.
   verbs, typed frames — has an oracle. The next phase starts from a consumer
   report or a new probe idea, not from a known gap.
 
+### Phase 48 — `concat` unions nullability instead of refusing the mix (done)
+
+The named probe list was empty, so this phase went at the §17 item that Phase 44
+had just made more likely to bite: *"`concat` nullability union — nullability is
+checked per frame today … when a caller hits it"*. Phase 44 is the caller. An
+aggregate over a full column now claims non-null, while the same aggregate over
+a column read from a file claims nullable, and the two cannot be stacked:
+
+```text
+Prism.concat([nonnull_frame, nullable_frame])
+  -> SchemaError: cannot concatenate frame 1: column v: expected non-null, got nullable
+
+Prism.concat([nullable_frame, nonnull_frame])
+  -> SchemaError: cannot concatenate frame 1: column v: expected nullable, got non-null
+```
+
+Red state: 2 of the 4 new examples failed.
+
+- [x] the result schema is the first row-carrying frame's, with every column
+      that *any* row-carrying frame calls nullable marked nullable
+      (`unioned_schema`). Names, dtypes and field metadata are still exact, and
+      a zero-row frame still forces neither a flag nor a violation
+- [x] field-metadata comparison normalises nullability away before comparing,
+      so the retained metadata rule (`concat_metadata_difference`) does not
+      reject a frame for the flag that is now unioned
+- [x] the doc comment and `docs/architecture.md` state the rule and why it is
+      safe: the *looser* flag is always legal, the tighter one only when every
+      input agrees, so the union cannot claim a contract the data breaks
+
+**Acceptance:** `spec/prism/join_spec.cr`'s `Prism.concat` block gains "unions
+nullability instead of refusing the mix" (both orders, rows preserved), "lets a
+non-null aggregate join its nullable twin" (the Phase 44 pipeline), "keeps a
+column non-null when every input is" and "still rejects a field whose metadata
+differs" — the last one pinning a rule that had no spec. Suite: 778 examples (783
+with the compile and example specs).
+
+**Verified against upstream (DeepWiki):**
+
+- **`arrow-rs` / `arrow-schema`**: `Field::nullable` is permissive — a nullable
+  field may hold an array with zero nulls, and `RecordBatch::try_new` rejects only
+  the opposite (nulls under a non-nullable field).
+  `RecordBatch::try_from_iter_with_nullable` exists precisely for that case, and
+  `concat_batches` concatenates the columns and builds the result with **the
+  schema the caller supplies**, documenting that input schemas are ignored. So
+  relabelling a non-null input as nullable is supported, not a trick.
+- **Polars**: `pl.concat` (vertical) requires matching names and dtypes and does
+  not reconcile nullability at all — its `Field` is name + dtype, with values
+  being nullable rather than the *schema*. `vertical_relaxed` relaxes dtypes
+  through supertype coercion (`to_supertypes`). There is therefore no upstream
+  rule to copy; the union is Prism's answer to a fact Polars does not model.
+
+**Notes carried forward:**
+
+- **A tightening in one phase creates a regression surface in another.** Phase 44
+  was correct on its own terms and made `concat` refuse an ordinary pipeline a
+  phase later. Tightening a schema claim should always ask which consumers compare
+  schemas, and `concat`/`join`/`hstack` are the list.
+- **Union the claim, never intersect it.** A nullable field that holds no nulls
+  is Arrow's own allowance, so widening a flag is free; narrowing one is a
+  promise about data the frame has not seen. The rule generalises to any future
+  schema merge (`concat` was the only one that compared rather than composed).
+- **The upstream answer can be "there is no rule".** Polars has nothing to cite
+  here, which is what made the Arrow contract the decisive evidence: it is the
+  layer that owns the field/array relationship, and it says the looser flag is
+  legal.
+
 ## 13. Testing strategy
 
 - Spec layout mirrors `src/prism/`. See
@@ -4111,7 +4182,7 @@ forgotten; if an item becomes urgent, it moves up rather than disappearing.
 | Typed row structs: `define_schema` generating `S::Row` so rows are nominal | only meaningful for a declared schema, and nested fields would still be containers (§10 "Why `Values` returns containers") | 13 (done) |
 | Interval materialization: `Value` had no month/day/nano member, so interval columns could not reach `to_a`/`rows`/display | it needed a value shape for all three Arrow units; `Arrow::IntervalValue` is that shape, so no new type was introduced | 14 (done) |
 | Dictionary-encoded float keys were compared by value but not canonicalized | the values are what gets encoded, so canonicalizing them in place keeps the dictionary dtype and makes keying agree with plain float columns | 14 (done) |
-| `concat` nullability union | nullability is checked per frame today (a zero-row frame is exempt); unioning the flags would be lossless since `concat_batches` takes the caller's schema, but no caller has needed the looser rule | when a caller hits it |
+| ~~`concat` nullability union~~ | done in Phase 48: a column is nullable when any row-carrying input is, which Arrow permits (a nullable field may hold no nulls) and which Phase 44 made necessary by claiming non-null aggregates | done |
 | Floats nested inside list/struct/map key columns are still `totalOrder` | reaching a float child means rebuilding the parent layout; nested key columns are rare and the limit is documented in `Prism::RowKeys` | 17 (done) |
 | Crystal's stdlib `CSV` as the lexer for `read_csv` | measured (Phase 32): stdlib lex + builders is 1.4–2.2x faster than `arrow-cr`'s reader on 1e6×4, and writes no faster, but the typed half is arrow-cast's parsers (dates, times, timestamps, durations, intervals, decimals) and `CSV.parse` materialises every cell where `arrow-cr` streams batches. `batch_size` was ruled out as the cause. Filed as `shard_issues/arrow-cr.4.md` (open); a second reader inside Prism is declined | when the upstream reader is fixed, or a consumer's CSV scan is hot |
 | Polars' `extra_columns='ignore'` / `missing_columns='insert'` for `read_csv(schema:)` | both silently accept a schema that does not match the file (ignore a column, or invent one full of nulls). Prism raises instead; a caller who wants either behaviour has not appeared | when a caller hits it |
