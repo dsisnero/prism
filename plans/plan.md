@@ -139,10 +139,11 @@ hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
 **Gates:** `make lint`, `make docs-lint` and `make test` green. The suite is
-**778 examples** (~30 s warm).
+**778 examples** (~30 s warm), plus ten runnable examples under the opt-in
+example spec.
 `PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**779**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**782**, ~1 min); with both
-set the suite is **783**. Run both before a release.
+`PRISM_EXAMPLE_SPECS=1` adds the ten example specs (**788**, ~4 min); with both
+set the suite is **789**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -163,8 +164,9 @@ string case/trim plus `std`/`var`, `0b63ca6` the `arrow-cr` `fab3c36` bump, and
 fix, `02ec24b` the Phase 41 probe fixes, `613e306` the Phase 42 rank fix,
 `4c4e7dd` the Phase 43 grouped-window fix, `8490857` the Phase 44 nullability
 work, `4adaa0e` the Phase 45 Series verbs, `e87ec88` the Phase 46 fold fix,
-`0931a2d` the Phase 47 typed-frame validation and `1051bf1` the Phase 48 `concat`
-union, which are the newest.
+`0931a2d` the Phase 47 typed-frame validation, `1051bf1` the Phase 48 `concat`
+union and the Phase 49 examples-and-docs sweep (three commits), which are the
+newest.
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 

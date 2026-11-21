@@ -152,7 +152,7 @@ PRISM_COMPILE_SPECS=1 crystal spec spec/prism/typed_spec.cr
 ```
 
 `PRISM_COMPILE_SPECS=1` adds one example to the suite (and ~13 s);
-`PRISM_EXAMPLE_SPECS=1` adds the ten example specs (~2.5 min, one dependency
+`PRISM_EXAMPLE_SPECS=1` adds the ten example specs (~4 min, one dependency
 compile per file). The plan's **Gates** line records the current totals.
 
 The typed-schema spec asserts that a misspelt field **fails** to compile:
