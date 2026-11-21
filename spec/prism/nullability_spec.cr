@@ -143,13 +143,17 @@ describe "one nullability rule for eager verbs and the plan" do
     casted["nn"].null_count.should eq(0)
   end
 
-  it "keeps group_by conservative, as documented" do
-    # Grouping does not add nulls, but the aggregate layer builds every output
-    # field as nullable in one place, and a nullable field may hold no nulls. The
-    # plan runs the eager verb on a zero-row frame, so the two cannot disagree.
+  it "tightens group_by fields to what a group guarantees" do
+    # A key keeps its column's flag and an aggregate inherits its operand's, so a
+    # non-null key beside a sum of a nullable column is [false, true]. The plan
+    # runs the eager verb on a zero-row frame, so the two cannot disagree.
     grouped = frame.group_by("nn").aggregate(total: col("holes").sum)
-    grouped.schema.fields.map(&.nullable?).should eq([true, true])
+    grouped.schema.fields.map(&.nullable?).should eq([false, true])
+    grouped.lazy.schema.should eq(grouped.schema)
     grouped.lazy.collect.schema.should eq(grouped.schema)
+
+    summed = frame.group_by("nn").aggregate(total: col("nn").sum)
+    summed.schema.field_with_name("total").nullable?.should be_false
   end
 end
 

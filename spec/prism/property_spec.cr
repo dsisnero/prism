@@ -566,7 +566,11 @@ describe "property checks" do
         "cast"              => {frame.cast({"qty" => Arrow::DataType.int32}), frame.lazy.cast({"qty" => Arrow::DataType.int32})},
         "with"              => {frame.with_column("sum", col("qty") + lit(1_i64)), frame.lazy.with_column("sum", col("qty") + lit(1_i64))},
         "select"            => {frame.select(col("id"), col("qty").alias("q")), frame.lazy.select(col("id"), col("qty").alias("q"))},
-        "coalesce"          => {
+        "group_by"          => {
+          frame.group_by("id").aggregate(total: col("qty").sum),
+          frame.lazy.group_by("id").aggregate(total: col("qty").sum),
+        },
+        "coalesce" => {
           frame.with_column("c", col("amount").coalesce(lit(0.0))),
           frame.lazy.with_column("c", col("amount").coalesce(lit(0.0))),
         },

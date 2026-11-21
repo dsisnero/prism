@@ -335,11 +335,24 @@ cast                    -> the operand's flag (see below)
 cast(strict: false)     -> true: this is the mode that invents nulls
 fill_null               -> the replacement's flag
 fill_null(strategy:)    -> the operand's flag: a null run at the far end survives
+group_by key            -> the key expression's flag (`false` under null_keys: :drop)
+group_by aggregate      -> the operand's flag; `false` for count-like, `true` for std/var
 coalesce                -> false as soon as one operand cannot be null
 if_else                 -> nullable if either branch is
 is_in                   -> the operand's flag, unless nulls_equal: true
 everything else         -> true (conservative; aggregations live here)
 ```
+
+A group is never empty, which is one fact the expression layer cannot know:
+`Agg#nullable?` stays conservative because the same node also answers for a
+whole-column aggregate over a zero-row frame, and that one *is* null. So
+`GroupBy#result_schema` applies the group-specific rule on top — an aggregate
+inherits its operand's flag, a count-like aggregate is never null, and `std`/`var`
+stay nullable because a group with `count <= ddof` values has no deviation. Polars
+gets the same effect by cloning the operand's `Field` and changing only its dtype
+(its `AggExpr::field`), which is why the flags agree for `sum`/`min`/`max`/`mean`/
+`first`/`last`/`median`; the count and moment cases are Prism being precise where
+the clone would be conservative.
 
 The default is deliberate: an unknown node claims nullable, and a nullable field
 may hold no nulls, so the worst case is a schema that is looser than the data. The

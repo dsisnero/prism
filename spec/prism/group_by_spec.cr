@@ -17,6 +17,16 @@ private def group_frame : Prism::DataFrame
   Prism.from_arrow(group_batch)
 end
 
+# A non-null column beside a nullable one, so an aggregate's flag can be traced to
+# the operand it reduces.
+private def typed_frame : Prism::DataFrame
+  Prism.from_columns({
+    key:  Arrow::StringArray.from_values(["a", "a", "b", "b"]),
+    full: Arrow::Int64Array.from_values([1_i64, 2_i64, 3_i64, 4_i64]),
+    gaps: Arrow::Int64Array.from_nullable([1_i64, nil, 3_i64, 4_i64]),
+  })
+end
+
 # Two groups of two, so a window that borrows across the boundary answers
 # differently from one that stays inside its group.
 private def window_frame : Prism::DataFrame
@@ -704,6 +714,119 @@ describe Prism::GroupBy do
       window_frame.group_by("k").aggregate(total: operand.sum).row_count.should eq(2)
 
       CountedOperand.evals.should eq(1)
+    end
+  end
+
+  # Polars clones the operand's field for an aggregate and changes only its dtype,
+  # so the output flag is the input column's. Prism follows that, and is precise
+  # where the kernel is: a count never returns null, and the two moment aggregates
+  # can (a group with `count <= ddof` has no deviation).
+  describe "output nullability" do
+    it "keeps a non-null key and a full aggregate non-null" do
+      grouped = typed_frame.group_by("key").aggregate(total: col("full").sum)
+
+      grouped.schema.field_with_name("key").nullable?.should be_false
+      grouped.schema.field_with_name("total").nullable?.should be_false
+    end
+
+    it "keeps a nullable key nullable unless null keys are dropped" do
+      frame = Prism.from_columns({
+        key: Arrow::StringArray.from_nullable(["a", nil]),
+        v:   Arrow::Int64Array.from_values([1_i64, 2_i64]),
+      })
+
+      frame.group_by("key").aggregate(total: col("v").sum)
+        .schema.field_with_name("key").nullable?.should be_true
+      frame.group_by("key", null_keys: :drop).aggregate(total: col("v").sum)
+        .schema.field_with_name("key").nullable?.should be_false
+    end
+
+    it "inherits the operand's flag for the aggregates that cannot null a group" do
+      grouped = typed_frame.group_by("key").aggregate(
+        full_sum: col("full").sum,
+        full_min: col("full").min,
+        full_max: col("full").max,
+        full_mean: col("full").mean,
+        full_first: col("full").first,
+        full_last: col("full").last,
+        full_median: col("full").median,
+        gaps_sum: col("gaps").sum,
+        gaps_mean: col("gaps").mean,
+        gaps_first: col("gaps").first,
+      )
+
+      %w[full_sum full_min full_max full_mean full_first full_last full_median].each do |name|
+        grouped.schema.field_with_name(name).nullable?.should be_false, name
+      end
+      %w[gaps_sum gaps_mean gaps_first].each do |name|
+        grouped.schema.field_with_name(name).nullable?.should be_true, name
+      end
+    end
+
+    it "never calls a count null" do
+      grouped = typed_frame.group_by("key").aggregate(
+        present: col("gaps").count,
+        rows: col("gaps").count_all,
+        distinct: col("gaps").n_unique,
+      )
+
+      %w[present rows distinct].each do |name|
+        grouped.schema.field_with_name(name).nullable?.should be_false, name
+      end
+    end
+
+    it "keeps std and var nullable, because a group can be too small" do
+      frame = Prism.from_columns({
+        key: Arrow::StringArray.from_values(["a", "b"]),
+        v:   Arrow::Int64Array.from_values([1_i64, 2_i64]),
+      })
+
+      grouped = frame.group_by("key").aggregate(s: col("v").std, v2: col("v").variance)
+
+      grouped.schema.field_with_name("s").nullable?.should be_true
+      grouped.schema.field_with_name("v2").nullable?.should be_true
+      # One row per group with ddof 1: the claim is real, not conservative.
+      grouped["s"].to_a.should eq([nil, nil])
+    end
+
+    it "applies the same rule to the one-call aggregates" do
+      grouped = typed_frame.group_by("key").sum("full")
+
+      grouped.schema.field_with_name("key").nullable?.should be_false
+      grouped.schema.field_with_name("full").nullable?.should be_false
+    end
+
+    it "agrees with the plan" do
+      eager = typed_frame.group_by("key").aggregate(
+        total: col("full").sum,
+        rows: col("gaps").count,
+        spread: col("full").std,
+        firsts: col("gaps").first,
+      )
+      lazy = typed_frame.lazy.group_by("key").aggregate(
+        total: col("full").sum,
+        rows: col("gaps").count,
+        spread: col("full").std,
+        firsts: col("gaps").first,
+      )
+
+      lazy.schema.should eq(eager.schema)
+      lazy.collect.schema.should eq(eager.schema)
+    end
+
+    it "claims nothing the values contradict" do
+      grouped = typed_frame.group_by("key").aggregate(
+        total: col("full").sum,
+        rows: col("gaps").count,
+        gaps: col("gaps").sum,
+        spread: col("full").std,
+      )
+
+      grouped.schema.fields.each do |field|
+        next if field.nullable?
+
+        grouped[field.name].null_count.should eq(0), field.name
+      end
     end
   end
 end

@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-05.*
 
 **Start here:** `git status` (must be clean), then `make lint`, `make docs-lint`
-and `make test` (729 examples, ~30 s warm). The table below is the only place
+and `make test` (737 examples, ~30 s warm). The table below is the only place
 that tracks status; do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -55,9 +55,10 @@ boundary started a new window, so `shift(1)` on `[1,2,3,4]` in two chunks came o
 `[nil,1,nil,3]`), and the Phase 41 probe that followed it — comparisons evaluated
 a computed operand twice, which corrupted any stateful operand inside a
 comparison, and a windowed predicate was being pushed into the Parquet reader —
-then the Phase 42 `rank` fix, the last node of that shape, and the Phase 43
-grouped-window fix. Phases 0–43 are closed apart from the cosmetic local folder
-rename.
+then the Phase 42 `rank` fix, the last node of that shape, the Phase 43
+grouped-window fix, and the Phase 44 `group_by` nullability work that a DeepWiki
+pass over `polars-plan`'s `AggExpr::field` settled. Phases 0–44 are closed apart
+from the cosmetic local folder rename.
 
 **Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
 `ca106f2`: reconciliation batch 43 for `arrow-arith`'s `numeric.rs` plus the new
@@ -88,9 +89,6 @@ what the suite below was run against.
      their reproducers so a `shards update` can re-prove each fix. The CSV reader
      (`arrow-cr.done.4`) is now level with the stdlib lexer plus the same four
      builders on the 1e6x4 all-Utf8 probe (201-227 ms against 201-258 ms).
-   - **`group_by` nullability** (§17): its key and aggregate fields stay
-     nullable; tightening them only pays when a caller needs the flag (a Parquet
-     schema or a `concat` with a non-null source).
    - **`CastOptions::Overflowing`** (§17): the third cast mode (wrapping) is the
      only one Polars has that Prism does not.
 2. **Upstream, in this order** (each is a report or a bumped dependency, not a
@@ -139,10 +137,10 @@ hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
 **Gates:** `make lint`, `make docs-lint` and `make test` green. The suite is
-**729 examples** (~30 s warm).
-`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**730**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**733**, ~1 min); with both
-set the suite is **734**. Run both before a release.
+**737 examples** (~30 s warm).
+`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**738**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**741**, ~1 min); with both
+set the suite is **742**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -160,8 +158,9 @@ then `141889c` the lazy call shapes, `a83fe91` `cast(strict: false)`, `68f0143`
 the view/run-end/`Decimal256` values, `7be16ff` the kernel expressions, `8fffb0e`
 string case/trim plus `std`/`var`, `0b63ca6` the `arrow-cr` `fab3c36` bump, and
 `4d945d5` `fill_null(strategy:)` (Phase 39), then `4606ef3` the Phase 40 window
-fix, `02ec24b` the Phase 41 probe fixes, `613e306` the Phase 42 rank fix and
-`4c4e7dd` the Phase 43 grouped-window fix, which are the newest.
+fix, `02ec24b` the Phase 41 probe fixes, `613e306` the Phase 42 rank fix,
+`4c4e7dd` the Phase 43 grouped-window fix and the Phase 44 nullability work, which
+are the newest.
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -220,6 +219,7 @@ so a new feature starts from a clean tree.
 | 41 | One evaluation per chunk, and no pushdown of windowed predicates | **done** |
 | 42 | `rank` ranks the column, not the chunk | **done** |
 | 43 | A window inside a group aggregate means the group | **done** |
+| 44 | `group_by` output fields claim what a group guarantees | **done** |
 
 ---
 
@@ -3115,6 +3115,93 @@ specs).
   already the column's. That is the opposite of `filter`, which maps over chunks;
   the reason is in `execute`, and the spec is what keeps it true.
 
+### Phase 44 — group_by fields claim what a group guarantees (done)
+
+The §17 item that had been deferred twice ("its key and aggregate fields stay
+nullable; tightening them only pays when a caller needs the flag"). The trigger
+this time was upstream evidence rather than a call: a DeepWiki pass over
+`polars-plan` showed that an aggregate's output `Field` is the **operand's field
+cloned with the aggregate's dtype**, so the flag is inherited, not invented.
+
+```text
+group_by("k").aggregate(total: col("v").sum), v non-null
+  before -> key nullable, total nullable
+  after  -> key non-null, total non-null
+```
+
+Red state: 5 of the 8 new examples failed.
+
+- [x] `GroupBy#result_schema` builds a key field from the key expression's flag
+      and an aggregate field from its operand's, so a non-null input column gives
+      a non-null output. `null_keys: :drop` removes the null-key rows before
+      grouping, so keys are non-null there whatever the column's flag says
+- [x] two cases are Prism being precise where Polars' clone is conservative: a
+      count-like aggregate (`count`, `count_all`, `n_unique`) can never be null,
+      and `std`/`var` stay nullable because `count <= ddof` leaves a group with
+      no deviation — pinned by a spec whose one-row groups really do produce
+      null
+- [x] `Agg#nullable?` deliberately stays the conservative default: the same node
+      also answers for a whole-column aggregate in `select`, which *is* null over
+      a zero-row frame. The group-specific fact ("a group holds at least one
+      row") is applied in `result_schema`, where it is known, and `Plan::GroupBy`
+      still computes its schema by running the eager verb on a zero-row frame, so
+      the plan cannot drift
+- [x] the existing "keeps group_by conservative, as documented" spec was the red
+      state's mirror and now asserts the new rule; the seeded nullability oracle
+      in `property_spec.cr` gained a `group_by` pipeline, so every field the verb
+      claims non-null is checked for nulls on random frames
+
+**Acceptance:** `spec/prism/group_by_spec.cr` gains "output nullability" — the
+non-null key and aggregate, a nullable key with and without `:drop`, the seven
+inheriting aggregates beside three on a nullable column, the three count-like ones,
+the std/var exception with real nulls, the one-call aggregate form, eager/plan
+agreement, and "claims nothing the values contradict";
+`spec/prism/nullability_spec.cr` and `spec/prism/property_spec.cr` move to the new
+rule. Suite: 737 examples (742 with the compile and example specs).
+
+**Verified against upstream (DeepWiki), which is what triggered the phase:**
+
+- **Polars `AggExpr::field`** clones the input `Field` for `Sum`, `Min`, `Max`,
+  `Mean`, `First`, `Last` and `Count`, changing only the dtype — so nullability
+  is inherited. `Mean`/`Std`/`Var` go through `FieldsMapper::moment_dtype`, whose
+  effect on the flag the indexed snippets do not show, which is why `std`/`var`
+  keep Prism's own rule and say so.
+- **Polars group-by windows**: `agg` evaluates expressions with
+  `evaluate_on_groups(df, groups, state)`, so a `shift` inside an aggregate is
+  per group (Phase 43). The streaming planner treats non-elementwise aggregate
+  inputs as a separate substream rather than as simple aggregations.
+- **Polars `is_elementwise` / `is_elementwise_top_level`** (Phase 41): `Shift`
+  and a strategy fill are **not** elementwise — they are `length_preserving` —
+  while `fill_null(value)` is, and `ExprPushdownGroup` treats non-elementwise
+  expressions as pushdown barriers. Prism's `Expr#element_wise?` is the same rule
+  under the same name, with the same three exceptions.
+- **Polars `fill_null(strategy=...)`** (Phase 39): the core kernel iterates the
+  `ChunkedArray` as one sequence and the streaming node tracks the prior valid
+  value (and its consecutive-null count, for `limit`) across morsels, so the carry
+  crosses chunk boundaries; the schema does not become non-null, because leading
+  (`forward`) or trailing (`backward`) nulls survive. Prism matches on all three.
+- **`arrow-rs` kernels** (Phases 40, 42): `rank` takes a single `Array` (never a
+  `ChunkedArray`), ranks ties at the group's highest with gaps, and places nulls
+  by `nulls_first`; `arrow_select::window::shift` is also single-array and
+  documents no cross-chunk behaviour. Both contracts match what Prism asks of
+  them — and they confirm the chunk carry is Prism's job, not a port gap.
+
+**Notes carried forward:**
+
+- **Ask upstream before designing a rule that looks arbitrary.** "Inherit the
+  operand's flag" is a strange rule to invent for a count; it is obvious once you
+  see `AggExpr::field` cloning the field. The wiki turned a judgement call into
+  a citation, and marked exactly where Prism departs from it (count, std/var).
+- **A field's claim depends on the context that produces it.** Group-by can
+  promise non-null where `select` cannot, and that is not a leak: the fact that
+  makes it true (a group is non-empty) belongs to the verb, so the verb applies
+  it. Keeping `Agg#nullable?` conservative is what stops the promise leaking to
+  `df.select(col("v").sum)` on a zero-row frame, which is exactly the Phase 31
+  crash class.
+- **The mirror spec is the red state.** The old "keeps group_by conservative"
+  assertion had to be rewritten before the code changed; an assertion of the *old*
+  behaviour is the cheapest way to prove the new one is deliberate.
+
 ## 13. Testing strategy
 
 - Spec layout mirrors `src/prism/`. See
@@ -3808,7 +3895,7 @@ forgotten; if an item becomes urgent, it moves up rather than disappearing.
 | Crystal's stdlib `CSV` as the lexer for `read_csv` | measured (Phase 32): stdlib lex + builders is 1.4–2.2x faster than `arrow-cr`'s reader on 1e6×4, and writes no faster, but the typed half is arrow-cast's parsers (dates, times, timestamps, durations, intervals, decimals) and `CSV.parse` materialises every cell where `arrow-cr` streams batches. `batch_size` was ruled out as the cause. Filed as `shard_issues/arrow-cr.4.md` (open); a second reader inside Prism is declined | when the upstream reader is fixed, or a consumer's CSV scan is hot |
 | Polars' `extra_columns='ignore'` / `missing_columns='insert'` for `read_csv(schema:)` | both silently accept a schema that does not match the file (ignore a column, or invent one full of nulls). Prism raises instead; a caller who wants either behaviour has not appeared | when a caller hits it |
 | Integer division by zero raises instead of yielding null | Polars' `floordiv`/`mod` return null; `arrow-cr`'s checked kernels raise `Arrow::ArrowError: Divide by zero error`, and `Binary#nullable?` relies on that to claim a non-null operand pair gives a non-null result. Aligning would mean an upstream kernel change (or a Prism-level null-on-zero), not a local patch | if a caller wants Polars' null, or if `arrow-cr` changes it |
-| `group_by` key and aggregate fields stay nullable even when the operand cannot be null | a nullable field may hold no nulls, so the conservative claim is safe, and the plan runs the eager verb on a zero-row frame so the two cannot disagree; tightening it means teaching the aggregate layer the same rule | when a caller needs the non-null flag downstream (a Parquet schema, a `concat` with a non-null source) |
+| ~~`group_by` key and aggregate fields stay nullable even when the operand cannot be null~~ | done in Phase 44: a key takes its expression's flag (`false` under `null_keys: :drop`) and an aggregate its operand's, with count-like aggregates non-null and `std`/`var` still nullable; `Agg#nullable?` stays conservative because a whole-column aggregate over a zero-row frame is null | done |
 | `fill_null(strategy: :forward, limit: n)` | `arrow-cr`'s kernels take no limit (the Arrow C++ contract), so a bounded fill has no kernel to call; Polars' `forward_fill(limit=)` is the gap | when a caller needs bounded fills, with the kernel parameter |
 | `fill_null` strategies `min`/`max`/`mean` | they fill every null with a column aggregate, which is `fill_null(agg)` once a frame-wide aggregate exists; `zero`/`one` are already `fill_null(0)`/`fill_null(1)` | when a caller hits it |
 | Strategy fills on dictionary/nested/run-end columns | `arrow-cr` registers no `fill_null_*` kernel for them, so `FillNullStrategy.supported?` skips the column (frame-wide) or raises (`Series`/`Expr`); a categorical column with a gap stays null | when the upstream kernel registers them |

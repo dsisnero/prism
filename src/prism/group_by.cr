@@ -288,7 +288,7 @@ module Prism
 
       key_context = EvalContext.new(batch, types, Cse.duplicate_keys(@keys))
       key_arrays = @keys.map { |key| Datums.array(key_context.evaluate(key), key_context) }
-      schema = result_schema(key_arrays, columns, types)
+      schema = result_schema(key_arrays, columns, types, frame.schema)
 
       if batch.num_rows == 0
         return empty_result(schema, key_arrays, columns, batch, types)
@@ -442,16 +442,28 @@ module Prism
       @frame.filter(predicate)
     end
 
+    # The output fields claim what the group actually guarantees.
+    #
+    # Polars encodes this by cloning the operand's `Field` for an aggregate and
+    # changing only its dtype, so the flag is the input column's; a grouping key
+    # keeps its expression's flag. Prism follows that and is precise where the
+    # kernel is: a count-like aggregate can never be null, and `std`/`var` can be
+    # null however complete the input is, because a group with `count <= ddof`
+    # values has no deviation. `Agg#nullable?` itself stays conservative — it also
+    # answers for a whole-column aggregate over a zero-row frame, which *is* null —
+    # so the group-specific fact ("a group holds at least one row") is applied
+    # here, where it is known.
     private def result_schema(
       key_arrays : Array(Arrow::ArrayBase),
       columns : Hash(String, Expr),
       types : TypeCache,
+      schema : Arrow::Schema,
     ) : Arrow::Schema
       key_fields = @keys.map_with_index do |key, index|
-        Arrow::Field.new(key_name(key), key_arrays[index].data_type, true)
+        Arrow::Field.new(key_name(key), key_arrays[index].data_type, key_nullable(key, schema))
       end
       aggregate_fields = columns.map do |name, expr|
-        Arrow::Field.new(name, types.dtype(expr), true)
+        Arrow::Field.new(name, types.dtype(expr), group_nullable(expr, schema))
       end
 
       key_names = key_fields.map(&.name)
@@ -465,6 +477,26 @@ module Prism
       end
 
       Arrow::Schema.new((key_fields + aggregate_fields).to_a)
+    end
+
+    # A grouping key keeps its expression's flag, except under `null_keys: :drop`,
+    # which removes the null-key rows before grouping.
+    private def key_nullable(key : Expr, schema : Arrow::Schema) : Bool
+      return false if @null_keys == :drop
+
+      key.nullable?(schema)
+    end
+
+    # Whether an aggregate over one group can hold a null.
+    private def group_nullable(expr : Expr, schema : Arrow::Schema) : Bool
+      node = expr.is_a?(Alias) ? expr.as(Alias).operand : expr
+      return expr.nullable?(schema) unless node.is_a?(Agg)
+
+      agg = node.as(Agg)
+      return false if agg.fn.count_like?
+      return true if agg.fn.std? || agg.fn.variance?
+
+      agg.operand.nullable?(schema)
     end
 
     # An empty frame has no groups, but still needs typed empty columns.
