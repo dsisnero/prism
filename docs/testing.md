@@ -194,7 +194,11 @@ PRISM_EXAMPLE_SPECS=1 crystal spec spec/examples_spec.cr
 Each example prints a few stable summary lines (`rows read: 5`, `projection:
 [region, qty]`), and the spec asserts on those rather than on table formatting.
 `examples/viewer.cr` needs a terminal, so it is only compiled
-(`crystal build --no-codegen`).
+(`crystal build --no-codegen`). Eight files carry markers — `quickstart`,
+`expressions`, `missing_data`, `aggregation`, `joins`, `lazy`, `time_series` and
+`parquet` — and six of them mirror a Polars user-guide chapter (see
+[Coming from Polars](polars-parity.md#ported-examples)). `make examples` runs the
+same set outside the spec runner.
 
 ## Determinism
 

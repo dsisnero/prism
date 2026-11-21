@@ -65,6 +65,29 @@ that is only Polars'.
 | Cast | `pl.col("x").cast(pl.Int64)` | `col("x").cast(Arrow::DataType.int64)` (strict by default; `strict: false` nulls instead of raising) |
 | Negate | `~expr` / `.not()` | `.not` (Crystal's `!` cannot be overloaded) |
 
+## Ported examples
+
+`examples/` carries a runnable file per user-guide chapter Prism covers, so a
+ported pipeline can be diffed against the guide instead of translated from
+memory. Each file is self-contained, prints stable lines, and is executed by
+`spec/examples_spec.cr` under `PRISM_EXAMPLE_SPECS=1`.
+
+| Polars user guide | Prism example | What it shows |
+| --- | --- | --- |
+| Getting started | `examples/quickstart.cr` | build, filter, group, join, sort |
+| Expressions > Basic operations / Expression expansion / Casting / Strings | `examples/expressions.cr` | `select`, `with_columns`, aliases, `cast`, the string kernels |
+| Expressions > Missing data | `examples/missing_data.cr` | `is_null`, `fill_null(value)`, `fill_null(strategy:)`, `drop_nulls` |
+| Expressions > Aggregation | `examples/aggregation.cr` | named aggregates, the one-call forms, null keys, a per-group window |
+| Transformations > Joins / Concatenation | `examples/joins.cr` | every join type, suffixing, `Prism.concat`, `hstack` |
+| Transformations > Time series | `examples/time_series.cr` | date parts, temporal filters, `shift`/`diff`/`rank` |
+| Lazy API > Using / Query plan | `examples/lazy.cr` | a deferred pipeline, `explain`, and why a window predicate is not pushed |
+| I/O > Parquet | `examples/parquet.cr` | write/read, projection and predicate pushdown |
+
+What is *not* ported, because the guide's chapter has no Prism counterpart:
+`pl.Expr` user-defined functions, plugins, SQL, pivot/unpivot, and the Excel,
+JSON, database and cloud-storage IO pages. Each is listed in the plan's §17
+table with the reason.
+
 ## Differences that bite
 
 **`select` is projection only.** Polars' `select` evaluates expressions; Prism's

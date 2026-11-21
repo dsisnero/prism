@@ -61,8 +61,8 @@ over `polars-plan`'s `AggExpr::field` settled, the Phase 45 `Series` verbs, whic
 route through the expression layer, the Phase 46 fold fix that a research pass
 over Crystal's own overflow rules found, the Phase 47 typed-frame validation fix
 that a Kotlin DataFrame comparison settled, and the Phase 48 `concat` nullability
-union that Phase 44's tightening exposed. Phases 0–48 are closed apart from the
-cosmetic local folder rename.
+union that Phase 44's tightening exposed, and the Phase 49 examples-and-docs
+sweep. Phases 0–49 are closed apart from the cosmetic local folder rename.
 
 **Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
 `ca106f2`: reconciliation batch 43 for `arrow-arith`'s `numeric.rs` plus the new
@@ -128,7 +128,7 @@ what the suite below was run against.
    `arrow-cr` gains, a verb combination nobody has tried, or a measurement that
    disagrees with a claim in §14.
 4. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
-   26–48, one of which (`is_in`) came from a downstream report. The tag goes on
+   26–49, one of which (`is_in`) came from a downstream report. The tag goes on
    when a consumer needs it, not on a schedule.
 
 **Closed, do not re-open:** hash-based grouping. Measured twice. Before Phase 15
@@ -228,6 +228,7 @@ so a new feature starts from a clean tree.
 | 46 | Integer sums wrap in the per-chunk fold, so chunking cannot change the total | **done** |
 | 47 | Typed frames validate what a row decodes to, not the exact dtype | **done** |
 | 48 | `concat` unions nullability instead of refusing the mix | **done** |
+| 49 | A runnable example per Polars user-guide chapter, plus the docs sweep | **done** |
 
 ---
 
@@ -3493,6 +3494,51 @@ with the compile and example specs).
   here, which is what made the Arrow contract the decisive evidence: it is the
   layer that owns the field/array relationship, and it says the looser flag is
   legal.
+
+### Phase 49 — a runnable example per Polars user-guide chapter (done)
+
+Not a bug this time: a documentation gap. `examples/` held three files (the README
+quickstart, the Parquet deep dive, the interactive viewer), and the Polars mapping
+in `docs/polars-parity.md` was a table of verb names with nothing runnable behind
+it. Six chapters of the guide now have a file to diff against.
+
+- [x] `examples/expressions.cr` — basic operations, expression expansion, casting,
+      strings (`select`, `with_columns`, aliases, `cast`, the string kernels)
+- [x] `examples/missing_data.cr` — `is_null`, `fill_null(value)`,
+      `fill_null(strategy:)` on a three-chunk frame, `drop_nulls`, and the lazy
+      spelling
+- [x] `examples/aggregation.cr` — named aggregates, the one-call forms, sorted
+      versus discovery order, a per-group window (`shift(1).sum`), null keys
+- [x] `examples/joins.cr` — every join type, suffixing, `Prism.concat` (including
+      the Phase 48 nullability union) and `hstack`
+- [x] `examples/lazy.cr` — a deferred pipeline, its `explain` output with the
+      predicate pushed into the scan, and a window predicate that stays above it
+- [x] `examples/time_series.cr` — date parts, a temporal filter, `shift`/`diff`/
+      `rank` across a chunk boundary, and a moving average spelled with a window
+- [x] `make examples` runs every file except the viewer, and
+      `spec/examples_spec.cr` gained markers for all six (the suite is now nine
+      runnable examples plus the viewer)
+- [x] README and `docs/polars-parity.md` gained a chapter-to-file table, and
+      `docs/development.md` / `docs/testing.md` describe the layout
+
+**Acceptance:** `PRISM_EXAMPLE_SPECS=1 crystal spec spec/examples_spec.cr` — 10
+examples, 0 failures, each asserting the lines its file prints. `make test` is
+unchanged at 778 examples (the example spec is opt-in and adds 10).
+
+**Notes carried forward:**
+
+- **A mapping table with no runnable code is a claim, not a port.** The parity
+  page said "`pl.col("x").shift(1)` is `col("x").shift(1)`" while nothing
+  exercised it end to end; an example per chapter is what makes the table
+  checkable.
+- **The examples found a Crystal trap the docs now record.** `2 * day` with
+  `day : Int64` computes in the *left* operand's type, so a literal first raises
+  `OverflowError`; `day * 2` keeps the wide side. `docs/coding-guidelines.md`
+  states the rule, and `examples/time_series.cr` carries the comment where a
+  reader will meet it.
+- **Examples are specs, not demos.** Each prints stable summary lines the spec
+  matches, so an example that stops compiling or stops printing its markers fails
+  CI under `PRISM_EXAMPLE_SPECS=1`.
 
 ## 13. Testing strategy
 

@@ -288,18 +288,33 @@ table and caveats: [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Examples
 
-Runnable versions of the snippets above live in [`examples/`](examples/):
+Runnable versions of the snippets above live in [`examples/`](examples/). Six of
+them follow the [Polars user guide](https://docs.pola.rs/user-guide/) chapter by
+chapter — the same operations, spelled the Prism way — so a reader coming from
+Polars has a file to diff against:
+
+| Polars user guide | Prism example |
+| --- | --- |
+| Getting started | [`quickstart.cr`](examples/quickstart.cr) |
+| Expressions: basic operations, expansion, casting, strings | [`expressions.cr`](examples/expressions.cr) |
+| Expressions: missing data | [`missing_data.cr`](examples/missing_data.cr) |
+| Expressions: aggregation | [`aggregation.cr`](examples/aggregation.cr) |
+| Transformations: joins, concatenation | [`joins.cr`](examples/joins.cr) |
+| Transformations: time series | [`time_series.cr`](examples/time_series.cr) |
+| Lazy API: using, optimizations, query plan | [`lazy.cr`](examples/lazy.cr) |
+| I/O: Parquet | [`parquet.cr`](examples/parquet.cr) |
 
 ```bash
-make examples                        # quickstart + Parquet pushdown; prints tables
+make examples                        # every example except the viewer
 crystal run examples/quickstart.cr   # in-memory: expressions, group_by, join
-crystal run examples/parquet.cr      # write/read, projection + predicate pushdown
+crystal run examples/lazy.cr         # a lazy pipeline and its optimized plan
 crystal run examples/viewer.cr       # interactive table browser; `q` quits
 ```
 
 The viewer needs the development dependencies (`make install`). Every example is
-compiled or run by `spec/examples_spec.cr` (`PRISM_EXAMPLE_SPECS=1`), so a README
-snippet that stops working fails a spec.
+run by `spec/examples_spec.cr` (`PRISM_EXAMPLE_SPECS=1`) against the lines it
+prints, so a snippet that stops working fails a spec. The mapping, chapter by
+chapter, is also in [Coming from Polars](docs/polars-parity.md#ported-examples).
 
 ## Status
 

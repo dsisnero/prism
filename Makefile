@@ -40,10 +40,14 @@ docs-lint: sidecars
 test: sidecars
 	$(CRYSTAL) spec
 
-# Builds and runs the examples; `spec/examples_spec.cr` does the same for CI.
+# Builds and runs every example except the interactive viewer (which needs a
+# terminal); `spec/examples_spec.cr` runs the same files under PRISM_EXAMPLE_SPECS.
+# Each one costs a dependency compile, so this target is slow rather than wrong.
 examples: sidecars
-	$(CRYSTAL) run --no-color examples/quickstart.cr
-	$(CRYSTAL) run --no-color examples/parquet.cr
+	@for file in $$(ls examples/*.cr | grep -v '/viewer.cr$$'); do \
+		echo "--- $$file"; \
+		$(CRYSTAL) run --no-color "$$file" || exit 1; \
+	done
 
 bench: sidecars
 	$(CRYSTAL) run --release bench/main.cr

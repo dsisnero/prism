@@ -87,7 +87,8 @@ into `temp/bench/`, so nothing is committed.
 src/prism.cr            # entrypoint: requires everything, Prism::VERSION
 src/prism/              # all library code, one directory per concern
 spec/                   # mirrors src/prism/
-examples/               # runnable README workflows (make examples)
+examples/               # runnable README workflows (make examples); six follow
+                        # the Polars user guide chapter by chapter
 bench/                  # benchmarks (make bench); see docs/benchmarks.md
 plans/plan.md           # implementation plan — the resume source of truth
 docs/                   # operator docs, linked from README
