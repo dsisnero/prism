@@ -16,6 +16,18 @@ Prism.define_schema MetricSchema,
   small: Int32,
   ratio: Float32
 
+# One field each, for the schemas whose acceptance is wider than the dtype the
+# declaration builds: a `String` field reads every string encoding, a `Bytes`
+# field every binary one, and a `Time` field every temporal one.
+Prism.define_schema TextSchema,
+  text: String
+
+Prism.define_schema BlobSchema,
+  blob: Bytes
+
+Prism.define_schema ClockSchema,
+  at: Time
+
 private def user_batch : Arrow::RecordBatch
   Arrow::RecordBatch.from_columns({
     id:     Arrow::Int64Array.from_values([1_i64, 2_i64, 3_i64]),
@@ -248,6 +260,140 @@ describe Prism::Typed do
       last.blob.should be_nil
       last.ratio.should be_nil
       last.small.should eq(8_i32)
+    end
+  end
+
+  # `from_dataframe` used to require the *exact* Arrow dtype the declaration
+  # builds, which is narrower than what a row decodes to: `Values.extract` turns
+  # every string encoding into `String`, every binary one into `Bytes`, and every
+  # timestamp/date/time dtype into `Time`. The check and the decoder disagreed.
+  describe "declared type versus decoded value" do
+    it "accepts every string encoding for a String field" do
+      {
+        "utf8"  => Arrow::StringArray.from_values(["a", "b"]).as(Arrow::ArrayBase),
+        "large" => Arrow::LargeStringArray.from_values(["a", "b"]).as(Arrow::ArrayBase),
+        "view"  => Arrow::StringViewArray.from_values(["a", "b"]).as(Arrow::ArrayBase),
+      }.each do |label, array|
+        batch = Arrow::RecordBatch.from_columns({text: array})
+
+        TextSchema.from_arrow(batch).rows.map(&.text).should eq(["a", "b"]), label
+      end
+    end
+
+    it "accepts every binary encoding for a Bytes field" do
+      {
+        "binary" => Arrow::BinaryArray.from_values([Bytes[1_u8], Bytes[2_u8]]).as(Arrow::ArrayBase),
+        "large"  => Arrow::LargeBinaryArray.from_values([Bytes[1_u8], Bytes[2_u8]]).as(Arrow::ArrayBase),
+        "view"   => Arrow::BinaryViewArray.from_values([Bytes[1_u8], Bytes[2_u8]]).as(Arrow::ArrayBase),
+        "fixed"  => Arrow::FixedSizeBinaryArray.new([Bytes[1_u8, 3_u8].to_slice, Bytes[2_u8, 4_u8].to_slice])
+          .as(Arrow::ArrayBase),
+      }.each do |label, array|
+        batch = Arrow::RecordBatch.from_columns({blob: array})
+
+        # A fixed-size value keeps its full two bytes; the others are one.
+        expected = label == "fixed" ? [Bytes[1_u8, 3_u8], Bytes[2_u8, 4_u8]] : [Bytes[1_u8], Bytes[2_u8]]
+        BlobSchema.from_arrow(batch).rows.map(&.blob).should eq(expected), label
+      end
+    end
+
+    it "accepts every temporal dtype for a Time field" do
+      {
+        "timestamp us" => Arrow::PrimitiveArray(Int64).from_values([0_i64])
+          .with_data_type(Arrow::DataType.timestamp(Arrow::TimeUnit::Microsecond)),
+        "timestamp ns" => Arrow::PrimitiveArray(Int64).from_values([0_i64])
+          .with_data_type(Arrow::DataType.timestamp(Arrow::TimeUnit::Nanosecond)),
+        "timestamp with tz" => Arrow::PrimitiveArray(Int64).from_values([0_i64])
+          .with_data_type(Arrow::DataType.timestamp(Arrow::TimeUnit::Microsecond, "UTC")),
+        "date32" => Arrow::PrimitiveArray(Int32).from_values([0_i32])
+          .with_data_type(Arrow::DataType.date32),
+        "date64" => Arrow::PrimitiveArray(Int64).from_values([0_i64])
+          .with_data_type(Arrow::DataType.date64),
+        "time32" => Arrow::PrimitiveArray(Int32).from_values([0_i32])
+          .with_data_type(Arrow::DataType.time32(Arrow::TimeUnit::Millisecond)),
+        "time64" => Arrow::PrimitiveArray(Int64).from_values([0_i64])
+          .with_data_type(Arrow::DataType.time64(Arrow::TimeUnit::Microsecond)),
+      }.each do |label, array|
+        batch = Arrow::RecordBatch.from_columns({at: array.as(Arrow::ArrayBase)})
+
+        row = ClockSchema.from_arrow(batch).rows.first
+        row.at.should be_a(Time), label
+      end
+    end
+
+    it "still rejects a dtype that decodes to a different Crystal type" do
+      expect_raises(Prism::DtypeError, /"small"/) do
+        MetricSchema.from_dataframe(
+          Prism.from_columns({at: Arrow::PrimitiveArray(Int64).from_values([0_i64])
+            .with_data_type(Arrow::DataType.timestamp(Arrow::TimeUnit::Microsecond)),
+                              blob:  Arrow::BinaryArray.from_values([Bytes[1_u8]]),
+                              small: Arrow::Int64Array.from_values([1_i64]),
+                              ratio: Arrow::Float32Array.from_values([1.0_f32])}),
+        )
+      end
+
+      expect_raises(Prism::DtypeError, /"text"/) do
+        TextSchema.from_dataframe(Prism.from_columns({text: Arrow::Int64Array.from_values([1_i64])}))
+      end
+
+      # A duration decodes to `Time::Span`, not `Time`.
+      expect_raises(Prism::DtypeError, /"at"/) do
+        ClockSchema.from_dataframe(
+          Prism.from_columns({at: Arrow::PrimitiveArray(Int64).from_values([0_i64])
+            .with_data_type(Arrow::DataType.duration(Arrow::TimeUnit::Millisecond))}),
+        )
+      end
+    end
+
+    it "reports the declared Crystal type in the error, not only the dtype" do
+      error = expect_raises(Prism::DtypeError, /"at"/) do
+        ClockSchema.from_dataframe(
+          Prism.from_columns({at: Arrow::Int64Array.from_values([0_i64])}),
+        )
+      end
+      error.message.not_nil!.should contain("Time")
+    end
+  end
+
+  # Kotlin DataFrame's `convertTo` matches columns by name and keeps the ones the
+  # schema does not name (`ExcessiveColumns.Keep`), so these pin the same
+  # contract here: a typed frame is a view, not a conversion.
+  describe "typed frames are a view over the frame" do
+    it "keeps columns the schema does not declare" do
+      frame = Prism.from_arrow(user_batch).with_column("note", col("id") * lit(2_i64))
+
+      typed = UserSchema.from_dataframe(frame)
+
+      typed.columns.should eq(["id", "name", "active", "salary", "note"])
+      typed.rows.map(&.id).should eq([1_i64, 2_i64, 3_i64])
+      typed.frame["note"].to_a.should eq([2_i64, 4_i64, 6_i64])
+    end
+
+    it "matches by name, not by position" do
+      reordered = Prism.from_arrow(user_batch)
+        .select(col("salary"), col("active"), col("name"), col("id"))
+
+      typed = UserSchema.from_dataframe(reordered)
+
+      typed.rows.map(&.to_h).should eq(Prism.from_arrow(user_batch).rows)
+      typed.schema.should eq(reordered.schema)
+    end
+
+    it "reports the frame's schema, not the declaration's" do
+      # The declaration builds `timestamp(µs)` for `Time`; the frame may hold a
+      # date instead, and `schema` has to say what the data is.
+      batch = Arrow::RecordBatch.from_columns({
+        at: Arrow::PrimitiveArray(Int32).from_values([0_i32]).with_data_type(Arrow::DataType.date32),
+      })
+
+      ClockSchema.from_arrow(batch).schema.fields.first.data_type.should eq(Arrow::DataType.date32)
+    end
+
+    it "agrees with the dynamic rows, row for row" do
+      typed = typed_users
+      dynamic = typed.frame.rows
+
+      typed.rows.map(&.to_h).should eq(dynamic)
+      typed.row(1).to_h.should eq(dynamic[1])
     end
   end
 

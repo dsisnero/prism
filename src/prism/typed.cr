@@ -69,6 +69,68 @@ module Prism
       {% raise "Prism.define_schema does not support #{T}; supported: Int8/16/32/64, UInt8/16/32/64, Float32/64, Bool, String, Bytes, Time" %}
     end
 
+    # Whether a column of `dtype` decodes to `T` through
+    # `Prism::Values.extract`, which is the rule `from_dataframe` validates with.
+    #
+    # It is deliberately wider than `dtype_for`: a declaration is *canonical*
+    # (one Arrow dtype per Crystal type, for building an empty frame), while a
+    # row decodes several encodings into the same type — every string encoding is
+    # a `String`, every binary one is `Bytes`, and every timestamp, date and time
+    # dtype is a `Time`. Rows already cast with `.as(T?)`, so an exact-dtype check
+    # rejected frames whose rows would have read fine.
+    {% for name, kind in {
+                           "Int8"    => "int8",
+                           "Int16"   => "int16",
+                           "Int32"   => "int32",
+                           "Int64"   => "int64",
+                           "UInt8"   => "uint8",
+                           "UInt16"  => "uint16",
+                           "UInt32"  => "uint32",
+                           "UInt64"  => "uint64",
+                           "Float32" => "float32",
+                           "Float64" => "float64",
+                           "Bool"    => "boolean",
+                         } %}
+      def accepts?(type : {{name.id}}.class, dtype : Arrow::DataType) : Bool
+        dtype.kind.{{kind.id}}?
+      end
+    {% end %}
+
+    def accepts?(type : String.class, dtype : Arrow::DataType) : Bool
+      dtype.string?
+    end
+
+    def accepts?(type : Bytes.class, dtype : Arrow::DataType) : Bool
+      dtype.binary?
+    end
+
+    # `duration` and `interval` are excluded: those decode to `Time::Span` and an
+    # interval value, not a `Time`.
+    def accepts?(type : Time.class, dtype : Arrow::DataType) : Bool
+      case dtype.kind
+      when .timestamp?, .date32?, .date64?, .time32?, .time64? then true
+      else                                                          false
+      end
+    end
+
+    # The dtypes a declared type accepts, for an error that says what was wanted
+    # rather than only what arrived.
+    def accepted(type : String.class) : String
+      "utf8, large_utf8 or utf8_view"
+    end
+
+    def accepted(type : Bytes.class) : String
+      "binary, large_binary, binary_view or fixed_size_binary"
+    end
+
+    def accepted(type : Time.class) : String
+      "timestamp, date32, date64, time32 or time64"
+    end
+
+    def accepted(type : T.class) : String forall T
+      dtype_for(T).to_s
+    end
+
     # Reads a required field from a name-keyed row hash.
     #
     # A missing key is a schema mismatch, so it raises `Prism::DtypeError` naming
@@ -280,16 +342,28 @@ module Prism
       from_dataframe(::Prism.from_arrow(batch))
     end
 
+    # Wraps a frame whose columns decode to the declared types.
+    #
+    # Columns are matched **by name**, never by position, and columns the schema
+    # does not name are kept — a typed frame is a view over the frame, not a
+    # conversion (Kotlin DataFrame's `convertTo` with `ExcessiveColumns.Keep`).
+    # A declared field that is missing, or whose column decodes to a different
+    # Crystal type, raises `Prism::DtypeError` naming the field; the column's
+    # exact Arrow dtype is not required, because `Typed.accepts?` follows what a
+    # row actually reads.
     def self.from_dataframe(frame : ::Prism::DataFrame) : Frame
-      SCHEMA.fields.each do |expected|
-        actual = frame.schema.fields.find_field(expected.name)
-        if actual.nil? || actual.data_type != expected.data_type
-          found = actual ? actual.data_type.to_s : "missing"
+      {% for field, type in fields %}
+        name_{{field.id}} = {{field.id.stringify}}
+        actual_{{field.id}} = frame.schema.fields.find_field(name_{{field.id}})
+        unless actual_{{field.id}} &&
+               ::Prism::Typed.accepts?({{type}}, actual_{{field.id}}.not_nil!.data_type)
+          found = actual_{{field.id}} ? actual_{{field.id}}.not_nil!.data_type.to_s : "missing"
           raise ::Prism::DtypeError.new(
-            "field #{expected.name.inspect} expects #{expected.data_type}, got #{found}"
+            "field #{name_{{field.id}}.inspect} expects a {{type}} column " \
+            "(#{::Prism::Typed.accepted({{type}})}), got #{found}",
           )
         end
-      end
+      {% end %}
 
       Frame.new(frame)
     end

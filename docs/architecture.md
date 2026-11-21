@@ -910,6 +910,18 @@ superset of columns.
 Field types map to Arrow dtypes through `Prism::Typed.dtype_for`; an unsupported
 type is a compile error naming it, raised from the fallback overload.
 
+A declaration is **canonical**, and validation is not: `from_dataframe` accepts
+any column that `Prism::Values.extract` decodes to the declared Crystal type, so
+a `String` field reads every string encoding (`utf8`, `large_utf8`, `utf8_view`),
+a `Bytes` field every binary one, and a `Time` field every timestamp, date and
+time dtype (`duration`/`interval` are excluded — they decode to `Time::Span` and
+an interval value). Rows already cast with `.as(T?)`, so an exact-dtype check was
+stricter than the decoder and rejected frames whose rows read fine; the error now
+names the field, the declared type and the dtypes it accepts. Columns are matched
+**by name, never by position**, and columns the schema does not name are kept: a
+typed frame is a view over the frame, not a conversion — Kotlin DataFrame's
+`convertTo` with `ExcessiveColumns.Keep`.
+
 ## Parity and divergence
 
 Polars is the execution model this library borrows, so the verb-by-verb mapping

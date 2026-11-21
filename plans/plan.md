@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-05.*
 
 **Start here:** `git status` (must be clean), then `make lint`, `make docs-lint`
-and `make test` (765 examples, ~30 s warm). The table below is the only place
+and `make test` (774 examples, ~30 s warm). The table below is the only place
 that tracks status; do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -58,9 +58,10 @@ comparison, and a windowed predicate was being pushed into the Parquet reader �
 then the Phase 42 `rank` fix, the last node of that shape, the Phase 43
 grouped-window fix, the Phase 44 `group_by` nullability work that a DeepWiki pass
 over `polars-plan`'s `AggExpr::field` settled, the Phase 45 `Series` verbs, which
-route through the expression layer, and the Phase 46 fold fix that a research pass
-over Crystal's own overflow rules found. Phases 0–46 are closed apart from the
-cosmetic local folder rename.
+route through the expression layer, the Phase 46 fold fix that a research pass
+over Crystal's own overflow rules found, and the Phase 47 typed-frame validation
+fix that a Kotlin DataFrame comparison settled. Phases 0–47 are closed apart from
+the cosmetic local folder rename.
 
 **Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
 `ca106f2`: reconciliation batch 43 for `arrow-arith`'s `numeric.rs` plus the new
@@ -114,21 +115,17 @@ what the suite below was run against.
      (bounded sort already, Phases 18/20), `mean`/`count` (at the floor), hash
      aggregates (Prism's one-pass grouped aggregation is faster), `pivot`/`melt`
      (shape, and a non-goal).
-3. **A new Prism phase starts from a probe.** The method that keeps finding real
-   bugs is one screen of calls across a surface the oracles do not reach — Phase
-   27 probed dtypes, 28–30 verbs, 31 schemas, 32 the reader/writer round-trip, 33
-   the IO options, 36 the dtypes `arrow-cr` gained later. Thinnest oracles now:
-   `Series` verbs (no arithmetic, `sort`, `head`/`tail` — a feature gap rather than
-   a failing case), typed frames (`define_schema` round-trips and `S::Row` against
-   `DataFrame#rows`), and the new expression nodes under a *chunked* frame (every
-   kernel wrapper was exercised on a single batch. Phases 39–41 worked that
-   surface: a fill in a predicate, a window in a predicate, a window predicate in
-   a scan, all three non-element-wise nodes against a chunked frame, a window
-   inside `group_by`, and the `Series` verbs (Phase 45). What is left unprobed is
-   the typed frames: `define_schema` round-trips and `S::Row` against
-   `DataFrame#rows`).
+3. **A new Prism phase starts from a probe, and the named list is empty.** The
+   method that keeps finding real bugs is one screen of calls across a surface the
+   oracles do not reach: Phase 27 probed dtypes, 28–30 verbs, 31 schemas, 32 the
+   reader/writer round-trip, 33 the IO options, 36 the dtypes `arrow-cr` gained
+   later, 39–43 the chunked surface, 45 `Series` verbs, 46 Crystal's own overflow
+   rules and 47 typed frames. Every surface the plan named now has an oracle, so
+   the next probe has to come from somewhere new: a consumer report, a dtype
+   `arrow-cr` gains, a verb combination nobody has tried, or a measurement that
+   disagrees with a claim in §14.
 4. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
-   26–42, one of which (`is_in`) came from a downstream report. The tag goes on
+   26–47, one of which (`is_in`) came from a downstream report. The tag goes on
    when a consumer needs it, not on a schedule.
 
 **Closed, do not re-open:** hash-based grouping. Measured twice. Before Phase 15
@@ -139,10 +136,10 @@ hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
 **Gates:** `make lint`, `make docs-lint` and `make test` green. The suite is
-**765 examples** (~30 s warm).
-`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**766**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**769**, ~1 min); with both
-set the suite is **770**. Run both before a release.
+**774 examples** (~30 s warm).
+`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**775**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**778**, ~1 min); with both
+set the suite is **779**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -162,8 +159,8 @@ string case/trim plus `std`/`var`, `0b63ca6` the `arrow-cr` `fab3c36` bump, and
 `4d945d5` `fill_null(strategy:)` (Phase 39), then `4606ef3` the Phase 40 window
 fix, `02ec24b` the Phase 41 probe fixes, `613e306` the Phase 42 rank fix,
 `4c4e7dd` the Phase 43 grouped-window fix, `8490857` the Phase 44 nullability
-work, `4adaa0e` the Phase 45 Series verbs and `e87ec88` the Phase 46 fold fix,
-which are the newest.
+work, `4adaa0e` the Phase 45 Series verbs, `e87ec88` the Phase 46 fold fix and the
+Phase 47 typed-frame validation, which are the newest.
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -225,6 +222,7 @@ so a new feature starts from a clean tree.
 | 44 | `group_by` output fields claim what a group guarantees | **done** |
 | 45 | `Series` arithmetic, `sort`, `head`/`tail`, all through the expression layer | **done** |
 | 46 | Integer sums wrap in the per-chunk fold, so chunking cannot change the total | **done** |
+| 47 | Typed frames validate what a row decodes to, not the exact dtype | **done** |
 
 ---
 
@@ -3343,6 +3341,87 @@ are `Int128`/`I256` storage rather than `Int::Primitive`).
 - **A documented consequence is still worth a §17 row.** `mean` on a narrow
   integer column can come out negative because its sum wrapped; Polars widens
   first. Recording it keeps the next reader from "fixing" `sum` at the same time.
+
+### Phase 47 — typed frames validate what a row decodes, not the exact dtype (done)
+
+The last surface the plan listed as unprobed. The probe compared the typed layer
+against the dynamic one and found the validation rule and the row decoder
+disagreeing:
+
+```text
+Prism.define_schema Clock, at: Time
+Clock.from_arrow(batch with timestamp(µs, "UTC"))
+  -> Prism::DtypeError: field "at" expects Timestamp(µs), got Timestamp(µs, "UTC")
+
+TextSchema.from_arrow(batch with utf8_view)   -> the same class of rejection
+```
+
+`from_dataframe` required the exact Arrow dtype the declaration builds, while
+`Values.extract` decodes *several* dtypes into the same Crystal type and
+`each_row` already casts with `.as(T?)` — so a frame whose rows would read
+perfectly was refused, and every tz-aware timestamp, date column or view-encoded
+string that came out of Parquet or IPC was untypeable. Red state: 4 examples
+failed.
+
+Kotlin DataFrame (DeepWiki) supplied the model: `convertTo` matches columns **by
+name/path**, keeps the ones the schema does not name (`ExcessiveColumns.Keep` by
+default, with `Remove`/`Fail` as opt-ins), and typed properties are `T?`. That is
+exactly a *view*, which is what Prism's typed frame claims to be.
+
+- [x] `Prism::Typed.accepts?(declared_type, dtype)` is the validation rule: exact
+      kinds for the integers, floats and boolean; `String` takes every string
+      encoding; `Bytes` every binary one; `Time` every `timestamp`/`date32`/
+      `date64`/`time32`/`time64` (not `duration`/`interval`, which decode to
+      `Time::Span` and an interval value). The declaration stays canonical —
+      `dtype_for` still builds one dtype per type — because it is also what a
+      builder needs
+- [x] the error names the field, the declared **Crystal** type and the dtypes it
+      accepts (`field "at" expects a Time column (timestamp, date32, date64,
+      time32 or time64), got Duration(ms)`), instead of only the dtype that
+      arrived
+- [x] the view contract is pinned: columns the schema does not name are kept,
+      matching is by name (a reordered frame reads the same rows), `Frame#schema`
+      reports the **frame's** schema rather than the declaration's, and
+      `typed.rows`/`typed.row(i).to_h` equal `DataFrame#rows`/`#row(i)`
+- [x] the dynamic-versus-nominal agreement is now a spec, not an assumption: rows,
+      nulls and `false` booleans decode identically on both sides
+
+**Acceptance:** `spec/prism/typed_spec.cr` gains "declared type versus decoded
+value" (three string encodings, four binary encodings including fixed-size, seven
+temporal dtypes, the three rejections that must still fail, and the message
+naming `Time`) and "typed frames are a view over the frame" (extra columns kept,
+name matching, the frame's own schema, dynamic/nominal row agreement). Suite: 774
+examples (779 with the compile and example specs).
+
+**Verified against upstream (DeepWiki):** `@DataSchema` + `convertTo` in
+`Kotlin/dataframe` matches by column path, keeps extra columns by default
+(`ExcessiveColumns.Keep`; `Remove` and `Fail` are opt-in), auto-fills *nullable*
+missing columns and raises `ColumnNotFoundException` for required ones, and its
+generated row accessors are `T?` for nullable members. Exact-dtype matching is
+not in the model, which settled the question in favour of `accepts?`.
+
+**Notes carried forward:**
+
+- **A stricter check than the consumer is a bug, not a safety feature.** The
+  validator demanded the declared dtype; the decoder demanded only a compatible
+  Crystal type. Anywhere two layers state the same rule, the stricter one is the
+  one users hit, and it is wrong until it matches what the other layer needs.
+- **Canonical for building, permissive for reading.** One `dtype_for` keeps
+  "declare a type" unambiguous (and is what an empty/typed builder needs), while
+  `accepts?` answers "may this column back that field". They are different
+  questions and now have different functions.
+- **A view's `schema` must be the data's.** `Frame#schema` returns the wrapped
+  frame's schema, so a `Time` field backed by `date32` reports `date32`; the
+  declaration's schema lives on the schema struct as `SCHEMA`. Reporting the
+  declaration would have been a silent lie about the data.
+- **A silent `String#replace` hid two stale bullets for four phases.** The
+  "Next up" probe list and the `0.2.1` phase range were edited with
+  non-asserting replacements, so they kept their Phase-42 wording while the
+  sections below moved on. Every plan edit asserts its match now.
+- **The probe list is now empty.** Every surface the plan named — dtypes, verbs,
+  schemas, round-trip, options, chunked expressions, group windows, `Series`
+  verbs, typed frames — has an oracle. The next phase starts from a consumer
+  report or a new probe idea, not from a known gap.
 
 ## 13. Testing strategy
 
