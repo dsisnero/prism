@@ -20,155 +20,136 @@ implicit.
 
 ## Where we are
 
-*Updated 2026-11-05.*
+*Updated 2026-11-20.*
 
 **Start here:** `git status` (must be clean), then `make lint`, `make docs-lint`
-and `make test` (778 examples, ~30 s warm). The table below is the only place
-that tracks status; do not re-derive it from `git log`.
+and `make test` (778 examples, ~30 s warm). The table at the bottom of this block
+is the only place that tracks per-phase status; do not re-derive it from
+`git log`.
 
-**State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
-[`dsisnero/prism`](https://github.com/dsisnero/prism), whose changelog documents
-phases 12–26. The tag was re-pointed the same day at the commit that carries
-Phase 26 (`is_in`, `read_csv(infer_rows: 0)`) and the `arrow-cr` `78b0cd4` bump,
-because those closed two gaps a consumer was tracking and the release had not
-left the machine. It carries the Phase 12 ergonomics work, the Phase 13 row layer,
-the Phase 14 value-coverage work, the Phase 15 vectorized aggregation, the Phase
-16 eager-grouping pruning, the Phase 17 nested-key canonicalization, the Phase 18
-bounded sort, the Phase 20 `top_n`, the Phase 21 multi-key passes, the Phase 22
-dtype-aware `Prism::SortEngine` that `group_by` shares, the Phase 23 fix for
-single nested keys — which `arrow-cr` now owns, with Prism's workaround
-deleted — the Phase 24 row-encoded multi-key sort, the Phase 25 conditionals and
-the Phase 26 `is_in` / `read_csv(infer_rows: 0)` fixes, which were both reported
-downstream (the consumer's `shard_issues/prism.1.md` and `prism.2.md`), the Phase
-27 property oracles plus dictionary membership, the Phase 28 `concat` diagnostics,
-the Phase 29 unique-name checks, the Phase 30 `fill_null` family rule and the
-Phase 31 nullability rule (one `Expr#nullable?`, and a cast that never invents
-nulls), the Phase 32 IO round-trip oracle plus the two CSV losses it found, and
-the Phase 33 CSV schema-by-name fix, the Phase 34 lazy call-shape parity and the
-Phase 35 `cast(strict: false)` opt-out and the Phase 36 value coverage for the view,
-run-end and wide-decimal dtypes, and the Phase 37 expression layer over the
-kernels `arrow-cr` already ships, and the Phase 38 case/trim expressions plus the
-`std`/`var` delegation, and the Phase 39 `fill_null(strategy:)` work — the first
-expression that reads neighbouring rows, which needed a per-execution
-`Prism::EvalState` — and the Phase 40 `shift`/`diff` fix that used it (a chunk
-boundary started a new window, so `shift(1)` on `[1,2,3,4]` in two chunks came out
-`[nil,1,nil,3]`), and the Phase 41 probe that followed it — comparisons evaluated
-a computed operand twice, which corrupted any stateful operand inside a
-comparison, and a windowed predicate was being pushed into the Parquet reader —
-then the Phase 42 `rank` fix, the last node of that shape, the Phase 43
-grouped-window fix, the Phase 44 `group_by` nullability work that a DeepWiki pass
-over `polars-plan`'s `AggExpr::field` settled, the Phase 45 `Series` verbs, which
-route through the expression layer, the Phase 46 fold fix that a research pass
-over Crystal's own overflow rules found, the Phase 47 typed-frame validation fix
-that a Kotlin DataFrame comparison settled, and the Phase 48 `concat` nullability
-union that Phase 44's tightening exposed, and the Phase 49 examples-and-docs
-sweep. Phases 0–49 are closed apart from the cosmetic local folder rename.
+**State:** `0.2.0` is the current release (`v0.2.0`, tagged 2026-11-03,
+re-pointed the same day to carry Phase 26). Everything since — Phases 26–49 — is
+on `main` and pushed to [`dsisnero/prism`](https://github.com/dsisnero/prism) at
+`272006f`. Every phase is closed apart from the cosmetic local folder rename; the
+per-phase scope is in the table below and the decisions are in each phase
+section.
 
-**Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
-`ca106f2`: reconciliation batch 43 for `arrow-arith`'s `numeric.rs` plus the new
-scalar `date32_*_opt`/`date64_*_opt` helpers, the Decimal128/256 `rank` fix, and
-the CSV-reader performance work). The semantics Prism relies on still hold:
-integer division raises on a zero divisor, a safe cast nulls an unfit value (so
-`Coerce.cast_exact` still raises), and `can_rank?` plus `rank` now **agree** on
-decimals (upstream ranks the physical integer), so `shard_issues/arrow-cr.5.md`
-is fixed and renamed `arrow-cr.done.5.md`; Prism's `require_rankable` still
-excludes decimals as a Polars-semantics choice, not a workaround. The CSV reader
-is now level with Crystal's stdlib lexer plus the same builders (201-227 ms
-against 201-258 ms on the 1e6x4 all-Utf8 probe, down from 367-511 ms before
-`fab3c36`), so `shard_issues/arrow-cr.4.md` is fixed and renamed
-`arrow-cr.done.4.md` — no open shard reports remain. Earlier `arrow-cr` work
-still pinned: the C++ extension track through chunk 6 (`ca106f2`), bounded sort
-`5b4b958`, the `can_sort_to_indices?` guard (Phase 23) and the `is_in` hash probe
-(`arrow-cr.3`). `parquet-cr` `25a889e` (both `branch: main`, resolved from
-GitHub). `shard.lock` and `lib/` are gitignored, so this line is the record of
-what the suite below was run against.
+**Nothing is queued.** That is the honest state, not an omission:
 
-**Next up, in order** (each is one atomic commit):
+- The `ca106f2` kernel list is empty: `fill_null_forward`/`backward` became
+  `fill_null(strategy:)` in Phase 39.
+- Every surface this plan once named as a thin oracle has one now: dtypes,
+  verbs, schemas, the IO round-trip and its options, the chunked expression
+  surface, `group_by` windows, `Series` verbs, typed frames.
+- [§17](#17-deferred-work) is the complete list of what is left, and every row
+  there is either upstream-blocked or waiting for a caller: the wrapping cast
+  (`shard_issues/arrow-cr.6.md`), `fill_null(strategy:, limit:)`, the aggregate
+  strategies (`min`/`max`/`mean`), unary math, PL-1/PL-2, and two Prism-side
+  notes (`mean` of a narrow integer column divides a wrapped sum; a window inside
+  `group_by` has specs but no measurement).
 
-1. **Queued** — the `ca106f2` bump has no unclaimed kernels left
-   (`fill_null_forward/backward` became `fill_null(strategy:)` in Phase 39).
-   What else is left:
-   - Nothing else is open upstream: `arrow-cr.done.1–5` and
-     `parquet-cr.done.2` are fixed, renamed with the `.done` marker, and keep
-     their reproducers so a `shards update` can re-prove each fix. The CSV reader
-     (`arrow-cr.done.4`) is now level with the stdlib lexer plus the same four
-     builders on the 1e6x4 all-Utf8 probe (201-227 ms against 201-258 ms).
-   - Nothing else is queued: `CastOptions::Overflowing` moved to §17 as
-     upstream-blocked (Phase 45, `shard_issues/arrow-cr.6.md`).
-2. **Upstream, in this order** (each is a report or a bumped dependency, not a
-   Prism phase). `ca106f2` closed the string-case/trim and statistics parts of this
-   list, `59381cd` closed the decimal-rank report and `fab3c36` closed the CSV
-   reader report; what remains is:
-   - **PL-1 uniqueness/value_counts** (`is_unique`, `is_duplicated`, `n_unique`,
-     `value_counts`, `mode` for a whole column). Prism hand-rolls all of it with
-     row-encoded hash sets — measured 104 ms per 1e5 groups for `n_unique` against
-     46 ms for `sum` — and has no `value_counts` verb at all.
-   - **PL-2 `median`/`quantile`** (then `arg_min`/`arg_max`). Still the one
-     measurable aggregate gap: 178 ms per 1e5 groups against 46 ms for `sum`,
-     because Prism filters and sorts per group. `mean`/`variance`/`stddev` landed
-     (and `mean` is slower than Prism's `sum/count`, so only `std`/`var` are worth
-     using).
-   - **C++ chunk 3 deferred tail** `replace`/`split`/`find`/`count_matches` — the
-     case and trim kernels landed, these did not.
-   - **Unary math** (`abs`/`sign`/`round`/`floor`/`ceil`/`sqrt`/`pow`/`log`): still
-     absent from `arrow-cr`, still promised nowhere.
-   - **Not worth asking for**: `is_between`/`is_close` (composable), `top_k`
-     (bounded sort already, Phases 18/20), `mean`/`count` (at the floor), hash
-     aggregates (Prism's one-pass grouped aggregation is faster), `pivot`/`melt`
-     (shape, and a non-goal).
-3. **A new Prism phase starts from a probe, and the named list is empty** — with
-   one standing rule from Phase 48: a phase that tightens a schema claim has to
-   re-check the verbs that compare schemas (`concat`, `hstack`, `join`). The
-   method that keeps finding real bugs is one screen of calls across a surface the
-   oracles do not reach: Phase 27 probed dtypes, 28–30 verbs, 31 schemas, 32 the
-   reader/writer round-trip, 33 the IO options, 36 the dtypes `arrow-cr` gained
-   later, 39–43 the chunked surface, 45 `Series` verbs, 46 Crystal's own overflow
-   rules and 47 typed frames. Every surface the plan named now has an oracle, so
-   the next probe has to come from somewhere new: a consumer report, a dtype
-   `arrow-cr` gains, a verb combination nobody has tried, or a measurement that
-   disagrees with a claim in §14.
-4. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
-   26–49, one of which (`is_in`) came from a downstream report. The tag goes on
-   when a consumer needs it, not on a schedule.
+**What starts the next phase**, in this order of likelihood:
+
+1. **A consumer report.** Two recent phases came from one (Phase 26 `is_in`,
+   Phases 32–33 the CSV losses), and a downstream failure arrives with its own
+   acceptance test.
+2. **A dependency moving.** `make update`, run the suite, then wire whatever
+   kernel landed — the upstream list below says what to look for.
+3. **A probe on a surface nobody has tried.** One screen of calls across
+   something the oracles do not reach has found a real bug every time it has been
+   tried (Phases 27–43, 45–47). Untried candidates: two joins in one lazy plan;
+   `hstack` mixed with `concat`; `distinct` over every dtype; Parquet
+   `limit`/`offset` combined with a predicate; IPC stream versus file; display of
+   a deeply nested frame; `explain` stability across repeated optimization.
+4. **A measurement that disagrees with §14.** The zero-copy claims there have not
+   been re-measured since the last benchmark refresh.
+
+**Upstream, in this order** (a report or a bumped dependency, not a Prism phase):
+
+- **`arrow-cr` wrapping cast** — the one open report
+  ([`shard_issues/arrow-cr.6.md`](../shard_issues/arrow-cr.6.md)). `arrow-cast`
+  has no `allow_int_overflow` equivalent, so `cast(overflowing: true)` cannot be
+  ported; Crystal's `to_i8!` wraps to Polars' values, but a per-row loop in Prism
+  is the wrong layer.
+- **PL-1 uniqueness/`value_counts`** (`is_unique`, `is_duplicated`, `n_unique`,
+  `value_counts`, `mode`). Prism hand-rolls these with row-encoded hash sets —
+  104 ms per 1e5 groups against 46 ms for `sum` — and has no `value_counts`.
+- **PL-2 `median`/`quantile`** (then `arg_min`/`arg_max`): 178 ms per 1e5 groups
+  against 46 ms for `sum`, because Prism filters and sorts per group.
+- **C++ chunk 3 deferred tail** `replace`/`split`/`find`/`count_matches`, and
+  **unary math** (`abs`/`sign`/`round`/`floor`/`ceil`/`sqrt`/`pow`/`log`):
+  neither exists in `arrow-cr`.
+- **Not worth asking for**: `is_between`/`is_close`, `top_k`, `mean`/`count`,
+  hash aggregates, `pivot`/`melt` — the reasons are in §17.
+
+**How a phase runs** (the shape every phase since 27 has used):
+
+1. Probe or reproduce: a scratch script under `temp/` against real data.
+2. Red state: a spec that fails for the right reason — or does not compile. When
+   a documented rule changes, rewrite the *old* spec first; that is what makes
+   the change a decision rather than an accident.
+3. Implement to green, then `make lint`, `make docs-lint`, `make test`.
+4. Update the phase section, this block and §17, then `make docs-lint` again.
+5. One atomic commit, a small `docs:` commit recording its hash here, then
+   `git push origin main`. The definition of done (API, specs, gates, plan,
+   divergences, nothing under `lib/`) is in [`CLAUDE.md`](../CLAUDE.md).
+
+**Standing rules these phases earned** (part of a new phase's checklist):
+
+- A phase that tightens a schema claim must re-check the verbs that compare
+  schemas (`concat`, `hstack`, `join`).
+- A node that reads neighbouring rows or values goes through `Prism::EvalState`,
+  overrides `Expr#element_wise?`, and gets a two-chunk spec.
+- A fold over partial results uses the kernel's overflow rule (`&+` for
+  integers).
+- Docs never record the suite's size or a per-file coverage list; this block and
+  its **Gates** line are the one place. The Polars chapter → file mapping lives
+  only in [`docs/polars-parity.md`](../docs/polars-parity.md#ported-examples).
+
+**Gates:** `make lint`, `make docs-lint` and `make test` green. The suite is
+**778 examples** (~30 s warm), plus ten runnable examples under the opt-in example
+spec. `PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**779**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the ten example specs (**788**, ~4 min); with both
+set the suite is **789**. Run both before a release.
+
+**Last commits** (newest first; `git log --oneline` has the rest):
+
+```text
+272006f docs: keep the changelog to behaviour, not suite coverage
+e39fafe docs: describe how to test, not what the suite currently covers
+76c909a docs: record the Phase 49 commits and the real opt-in suite size
+c323dea docs: document the remaining public API (Phase 49)
+9b07ccc docs: sweep every doc to the current state (Phase 49)
+1d05761 docs: a runnable example per Polars user-guide chapter (Phase 49)
+2605bde docs: record the Phase 48 commit hash
+1051bf1 fix: concat unions nullability instead of refusing the mix (Phase 48)
+35b6a89 docs: record the Phase 47 commit hash
+0931a2d fix: typed frames validate what a row decodes (Phase 47)
+0b63ca6 chore: arrow-cr fab3c36, the CSV reader report closes
+```
+
+Every phase commit has a `docs:` sibling that records its hash here, so the pairs
+are visible in `git log`. `v0.2.0` is the current release; nothing is pending and
+the tree is clean, so a new phase starts from `main`.
+
+**Dependencies verified against:** `arrow-cr` `fab3c36` and `parquet-cr`
+`25a889e` (both `branch: main`, resolved from GitHub; `shard.lock` and `lib/` are
+gitignored, so this line is the record of what the suite was run against).
+`arrow-cr`'s `fab3c36` closed the CSV-reader report (201-227 ms against the
+stdlib's 201-258 ms on the 1e6x4 all-Utf8 probe) and `59381cd` made `can_rank?`
+and `rank` agree on decimals; the semantics Prism relies on still hold — integer
+division raises on a zero divisor, a safe cast nulls an unfit value (so
+`Coerce.cast_exact` still raises), and Prism's `require_rankable` still excludes
+decimals as a Polars-semantics choice rather than a workaround. `arrow-cr.done.1–5`
+and `parquet-cr.done.2` keep their reproducers so `make update` can re-prove each
+fix; `arrow-cr.6` is the only open report.
 
 **Closed, do not re-open:** hash-based grouping. Measured twice. Before Phase 15
 the sort was under 4% of a 1e5-key group-by; after Phase 15 the aggregates are
 nearly free and the sort plus the row gather *is* the floor — and the contiguous
-ranges it produces are exactly what lets one pass reduce every group (§14). A
-hash table would trade one sort for a per-group gather, which is the work
-vectorization just removed.
-
-**Gates:** `make lint`, `make docs-lint` and `make test` green. The suite is
-**778 examples** (~30 s warm), plus ten runnable examples under the opt-in
-example spec.
-`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**779**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the ten example specs (**788**, ~4 min); with both
-set the suite is **789**. Run both before a release.
-
-**Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
-phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
-README). Per phase, on `main`: `326a0b4` ergonomics, `a7f1cd7` rows,
-`2eac6e4` intervals and dictionary float keys, `414cf68` vectorized aggregation,
-`cd473ea` group_by pruning, `b308373` nested float keys, `36aa01b` list-view keys
-plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
-`297ff04` multi-key passes, `820d447` `SortEngine`, `2125335` single nested keys,
-`8a2cd37` the `arrow-cr` fix, `6e573ae` row-encoded sort, `ab6429c` conditionals,
-`01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
-phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
-`arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; Phase 33 follows them,
-then `141889c` the lazy call shapes, `a83fe91` `cast(strict: false)`, `68f0143`
-the view/run-end/`Decimal256` values, `7be16ff` the kernel expressions, `8fffb0e`
-string case/trim plus `std`/`var`, `0b63ca6` the `arrow-cr` `fab3c36` bump, and
-`4d945d5` `fill_null(strategy:)` (Phase 39), then `4606ef3` the Phase 40 window
-fix, `02ec24b` the Phase 41 probe fixes, `613e306` the Phase 42 rank fix,
-`4c4e7dd` the Phase 43 grouped-window fix, `8490857` the Phase 44 nullability
-work, `4adaa0e` the Phase 45 Series verbs, `e87ec88` the Phase 46 fold fix,
-`0931a2d` the Phase 47 typed-frame validation, `1051bf1` the Phase 48 `concat`
-union and the Phase 49 examples-and-docs sweep (three commits), which are the
-newest.
-Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
-so a new feature starts from a clean tree.
+ranges it produces are exactly what lets one pass reduce every group (§14). A hash
+table would trade one sort for a per-group gather, which is the work vectorization
+just removed.
 
 **Owner actions, not code:**
 
@@ -3499,12 +3480,13 @@ with the compile and example specs).
   layer that owns the field/array relationship, and it says the looser flag is
   legal.
 
-### Phase 49 — a runnable example per Polars user-guide chapter (done)
+### Phase 49 — examples per Polars chapter, then the docs sweep (done)
 
 Not a bug this time: a documentation gap. `examples/` held three files (the README
 quickstart, the Parquet deep dive, the interactive viewer), and the Polars mapping
 in `docs/polars-parity.md` was a table of verb names with nothing runnable behind
-it. Six chapters of the guide now have a file to diff against.
+it. The phase grew into three commits: the examples, a sweep of every doc to the
+current state, and doc comments for the public API that had none.
 
 - [x] `examples/expressions.cr` — basic operations, expression expansion, casting,
       strings (`select`, `with_columns`, aliases, `cast`, the string kernels)
@@ -3524,6 +3506,19 @@ it. Six chapters of the guide now have a file to diff against.
       runnable examples plus the viewer)
 - [x] README and `docs/polars-parity.md` gained a chapter-to-file table, and
       `docs/development.md` / `docs/testing.md` describe the layout
+- [x] the docs sweep: `CHANGELOG`'s Unreleased section covers Phases 39–49;
+      `docs/coding-guidelines.md` gained the rules these phases earned (chunked
+      expressions, folding partials, schema claims, Crystal arithmetic at the
+      pin); `docs/testing.md` lost its stale spec layout and gained two testing
+      rules; README, `docs/resuming.md` and `docs/development.md` were corrected
+- [x] doc comments for the public API that had none: the `DataFrame` accessors,
+      `Series#null_count`/`#empty?`, the aggregation family, `asc`/`desc`,
+      `Kernels.apply_op`, `Aggregates.normalize`, `Plan.combine`,
+      `Optimizer.optimize`, the IO writer overloads and `LazyFrame`'s core verbs
+- [x] a docs rule from the same sweep: docs describe *how* to test, never the
+      suite's size or a per-file coverage list — this block's **Gates** line and
+      `docs/polars-parity.md`'s chapter table are the only records. The rule is
+      in `docs/testing.md` and on the coding-guidelines checklist
 
 **Acceptance:** `PRISM_EXAMPLE_SPECS=1 crystal spec spec/examples_spec.cr` — 10
 examples, 0 failures, each asserting the lines its file prints. `make test` is
