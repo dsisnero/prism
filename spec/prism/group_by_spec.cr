@@ -17,6 +17,15 @@ private def group_frame : Prism::DataFrame
   Prism.from_arrow(group_batch)
 end
 
+# Two groups of two, so a window that borrows across the boundary answers
+# differently from one that stays inside its group.
+private def window_frame : Prism::DataFrame
+  Prism.from_columns({
+    k: Arrow::StringArray.from_values(["a", "a", "b", "b"]),
+    v: Arrow::Int64Array.from_values([10_i64, 20_i64, 30_i64, 40_i64]),
+  })
+end
+
 private def null_key_batch : Arrow::RecordBatch
   Arrow::RecordBatch.from_columns({
     region: Arrow::StringArray.from_nullable(["east", nil, "east"]),
@@ -605,6 +614,96 @@ describe Prism::GroupBy do
 
       grouped.column_names.should eq(["parity", "rows"])
       grouped.row_count.should eq(2)
+    end
+
+    # A key is evaluated once over the consolidated frame, so a window in it is
+    # the column's however the frame arrived.
+    it "groups by a windowed key across chunks" do
+      batch = Arrow::RecordBatch.from_columns({
+        v: Arrow::Int64Array.from_values([5_i64, 1_i64, 4_i64, 2_i64]),
+      })
+      chunked = Prism.from_batches([batch.slice(0, 2), batch.slice(2, 2)])
+
+      grouped = chunked.group_by(col("v").rank.alias("r"), maintain_order: false)
+        .aggregate(rows: col("v").count_all)
+
+      grouped["r"].to_a.should eq([1_u32, 2_u32, 3_u32, 4_u32])
+      grouped["rows"].to_a.should eq([1_u32, 1_u32, 1_u32, 1_u32])
+    end
+  end
+
+  # A window or a strategy fill inside an aggregate answers for a row using its
+  # neighbours, and in `group_by` those neighbours are the group's. The
+  # vectorized tier evaluates the operand once over the whole sorted frame, which
+  # would borrow across group boundaries, so these take the per-group path.
+  describe "windows inside an aggregate" do
+    it "shifts within the group, not across groups" do
+      grouped = window_frame.group_by("k").aggregate(total: col("v").shift(1).sum)
+
+      # Group `b` starts null (its own first row shifted), not with group `a`'s
+      # last value: 30, not 50.
+      grouped["total"].to_a.should eq([10_i64, 30_i64])
+    end
+
+    it "fills within the group" do
+      frame = Prism.from_columns({
+        k: Arrow::StringArray.from_values(["a", "a", "b", "b"]),
+        v: Arrow::Int64Array.from_nullable([1_i64, nil, nil, 40_i64]),
+      })
+
+      grouped = frame.group_by("k").aggregate(
+        filled: col("v").fill_null(strategy: :forward).sum,
+      )
+
+      # Group `b`'s leading null has nothing to borrow inside the group, so it
+      # stays null and the group sums to 40; borrowing group `a`'s 1 would give
+      # 41.
+      grouped["filled"].to_a.should eq([2_i64, 40_i64])
+
+      backward = frame.group_by("k").aggregate(
+        filled: col("v").fill_null(strategy: :backward).sum,
+      )
+      # The mirror: group `a`'s trailing null has nothing after it inside the
+      # group, so it stays null and the group sums to 1; borrowing group `b`'s 40
+      # would give 41.
+      backward["filled"].to_a.should eq([1_i64, 80_i64])
+    end
+
+    it "ranks within the group" do
+      grouped = window_frame.group_by("k").aggregate(highest: col("v").rank.max)
+
+      grouped["highest"].to_a.should eq([2_u32, 2_u32])
+    end
+
+    it "windows under an arithmetic operand" do
+      grouped = window_frame.group_by("k").aggregate(double: (col("v") * lit(2_i64)).shift(1).sum)
+
+      grouped["double"].to_a.should eq([20_i64, 60_i64])
+    end
+
+    it "diffs within the group" do
+      grouped = window_frame.group_by("k").aggregate(change: col("v").diff.sum)
+
+      # `a`: 20 - 10 = 10; `b`: 40 - 30 = 10.
+      grouped["change"].to_a.should eq([10_i64, 10_i64])
+    end
+
+    it "agrees with the lazy plan" do
+      eager = window_frame.group_by("k").aggregate(total: col("v").shift(1).sum)
+      lazy = window_frame.lazy.group_by("k").aggregate(total: col("v").shift(1).sum).collect
+
+      lazy.should eq(eager)
+    end
+
+    it "keeps a plain aggregate on the vectorized path" do
+      # The per-group fallback is the slow path; an element-wise operand must not
+      # take it.
+      operand = CountedOperand.new(col("v"))
+
+      CountedOperand.reset
+      window_frame.group_by("k").aggregate(total: operand.sum).row_count.should eq(2)
+
+      CountedOperand.evals.should eq(1)
     end
   end
 end

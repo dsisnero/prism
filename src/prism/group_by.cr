@@ -348,11 +348,14 @@ module Prism
     # One aggregate column of the output.
     #
     # The common path evaluates the aggregate's operand once over the whole
-    # sorted frame and lets `GroupedAgg` reduce every group in one pass. Two
+    # sorted frame and lets `GroupedAgg` reduce every group in one pass. Three
     # shapes keep the original per-group evaluation: an operand that itself
     # contains an aggregation (`col("a").sum.mean`, which has no defined
-    # cross-group meaning), and a dtype the vectorized tier does not cover, so
-    # the error a user sees is still the one `Series` raises.
+    # cross-group meaning), a dtype the vectorized tier does not cover (so the
+    # error a user sees is still the one `Series` raises), and an operand that
+    # reads neighbouring rows — a shift, a strategy fill or a rank — because those
+    # must borrow from *their own group*, not from whichever row happens to be
+    # adjacent in the whole frame.
     private def aggregate_column(
       expr : Expr,
       sorted_batch : Arrow::RecordBatch,
@@ -366,6 +369,11 @@ module Prism
 
       agg = node.as(Agg)
       return concatenate_groups(expr, sorted_batch, ranges, types) if aggregation_inside?(agg.operand)
+
+      # `col("v").shift(1).sum` means "shift inside each group, then sum": the
+      # vectorized tier would shift the whole sorted frame and borrow the previous
+      # group's last row.
+      return concatenate_groups(expr, sorted_batch, ranges, types) unless agg.operand.element_wise?
 
       vectorized = GroupedAgg.vectorizable?(agg.fn, types.dtype(agg.operand))
       unless vectorized || GroupedAgg.per_group_kernel?(agg.fn)

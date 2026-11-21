@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-05.*
 
 **Start here:** `git status` (must be clean), then `make lint`, `make docs-lint`
-and `make test` (721 examples, ~30 s warm). The table below is the only place
+and `make test` (729 examples, ~30 s warm). The table below is the only place
 that tracks status; do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -55,8 +55,9 @@ boundary started a new window, so `shift(1)` on `[1,2,3,4]` in two chunks came o
 `[nil,1,nil,3]`), and the Phase 41 probe that followed it — comparisons evaluated
 a computed operand twice, which corrupted any stateful operand inside a
 comparison, and a windowed predicate was being pushed into the Parquet reader —
-then the Phase 42 `rank` fix, the last node of that shape. Phases 0–42 are closed
-apart from the cosmetic local folder rename.
+then the Phase 42 `rank` fix, the last node of that shape, and the Phase 43
+grouped-window fix. Phases 0–43 are closed apart from the cosmetic local folder
+rename.
 
 **Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
 `ca106f2`: reconciliation batch 43 for `arrow-arith`'s `numeric.rs` plus the new
@@ -122,10 +123,10 @@ what the suite below was run against.
    `DataFrame#rows`), and the new expression nodes under a *chunked* frame (every
    kernel wrapper was exercised on a single batch. Phases 39–41 worked that
    surface: a fill in a predicate, a window in a predicate, a window predicate in
-   a scan, and all three non-element-wise nodes against a chunked frame. A window
-   inside `group_by` — where each batch is a *group slice*, so filling or
-   ranking within it is a deliberate choice rather than a bug — is the last
-   corner with no spec).
+   a scan, all three non-element-wise nodes against a chunked frame, and a window
+   inside `group_by`. What is left unprobed is `Series` verbs — no arithmetic,
+   `sort`, `head`/`tail`, a feature gap rather than a failing case — and the typed
+   frames (`define_schema` round-trips, `S::Row` against `DataFrame#rows`)).
 4. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
    26–42, one of which (`is_in`) came from a downstream report. The tag goes on
    when a consumer needs it, not on a schedule.
@@ -138,10 +139,10 @@ hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
 **Gates:** `make lint`, `make docs-lint` and `make test` green. The suite is
-**721 examples** (~30 s warm).
-`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**722**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**725**, ~1 min); with both
-set the suite is **726**. Run both before a release.
+**729 examples** (~30 s warm).
+`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**730**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**733**, ~1 min); with both
+set the suite is **734**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -159,8 +160,8 @@ then `141889c` the lazy call shapes, `a83fe91` `cast(strict: false)`, `68f0143`
 the view/run-end/`Decimal256` values, `7be16ff` the kernel expressions, `8fffb0e`
 string case/trim plus `std`/`var`, `0b63ca6` the `arrow-cr` `fab3c36` bump, and
 `4d945d5` `fill_null(strategy:)` (Phase 39), then `4606ef3` the Phase 40 window
-fix, `02ec24b` the Phase 41 probe fixes and `613e306` the Phase 42 rank fix, which
-are the newest.
+fix, `02ec24b` the Phase 41 probe fixes, `613e306` the Phase 42 rank fix and the
+Phase 43 grouped-window fix, which are the newest.
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -218,6 +219,7 @@ so a new feature starts from a clean tree.
 | 40 | `shift`/`diff` window the column, not the chunk | **done** |
 | 41 | One evaluation per chunk, and no pushdown of windowed predicates | **done** |
 | 42 | `rank` ranks the column, not the chunk | **done** |
+| 43 | A window inside a group aggregate means the group | **done** |
 
 ---
 
@@ -3055,6 +3057,63 @@ specs).
   the cache afterwards, which is the wrong order for every chunk but the first.
   The counting spec found it in the phase that added the third node, which is when
   the pattern stopped being one-off.
+
+### Phase 43 — a window inside a group aggregate means the group (done)
+
+The probe this time aimed at the one corner the plan listed as unchecked: "a
+window inside `group_by`". The plan's own note guessed the batches there were
+group slices; they are not. An aggregate's operand is evaluated once over the
+whole **sorted frame** (the vectorized tier, Phase 15), so a window inside it
+looked past its group:
+
+```text
+k = [a,a,b,b], v = [10,20,30,40]
+col("v").shift(1).sum   -> [10, 50]   per group: [10, 30]  (50 borrows group a's 20)
+col("v").rank.max       -> [2, 4]     per group: [2, 2]
+col("v").diff.sum       -> [10, 20]   per group: [10, 10]
+```
+
+Red state: 6 of the 8 new examples failed (the other two were the windowed *key*,
+which was already right because keys are evaluated over the consolidated frame,
+and the vectorized-path guard).
+
+- [x] `aggregate_column` routes an aggregate whose operand is not `element_wise?`
+      to the per-group path, so the window or fill sees its own group's slice and
+      has no state to carry across a group boundary. `shift`, `diff`, a strategy
+      fill, a rank and any arithmetic over them are covered by the same rule
+- [x] the grouped answer now matches Polars (each group's sub-series is ranked,
+      shifted or filled on its own) instead of borrowing from whichever row is
+      adjacent in the sorted frame
+- [x] the cost is the documented one: the per-group path is ~4 µs a group, and it
+      is taken only when the operand actually reads neighbours. A plain aggregate
+      stays vectorized, pinned by a counting expression that must see exactly one
+      evaluation
+- [x] a windowed *key* is unaffected and now has a spec: keys are evaluated over
+      the consolidated frame, so `group_by(col("v").rank.alias("r"))` ranks the
+      column however the input was chunked
+
+**Acceptance:** `spec/prism/group_by_spec.cr` gains "windows inside an aggregate"
+— shift, forward and backward fills (each direction's group edge stays null
+instead of borrowing the neighbouring group), rank, diff, a window under an
+arithmetic operand, the lazy twin, and the vectorized-path guard — plus the
+windowed-key grouping case. Suite: 729 examples (734 with the compile and example
+specs).
+
+**Notes carried forward:**
+
+- **The plan's guess about the mechanism was wrong, and the probe said so.** The
+  note read "each batch is a group slice, so filling within it is a deliberate
+  choice"; in fact only the *fallback* path slices per group, and the fast path
+  hands the whole sorted frame to one evaluation. A documented choice and a
+  documented accident look identical from the outside — only a spec that names
+  the expected numbers tells them apart.
+- **Per-group is the honest semantic, not the last resort.** The vectorized tier
+  exists to make aggregates cheap; when the expression itself is group-relative,
+  cheapness has to give way, and the cost is already measured and documented.
+- **A windowed key needed no fix, only a spec.** `group_by` consolidates first
+  (`to_arrow`), which makes every key column one chunk, so the window there is
+  already the column's. That is the opposite of `filter`, which maps over chunks;
+  the reason is in `execute`, and the spec is what keeps it true.
 
 ## 13. Testing strategy
 

@@ -577,7 +577,13 @@ semantics, so a grouped result equals the kernel applied to the same rows:
 nulls are skipped and an all-null group is null, integer sums wrap, and float
 extremes use total order (`-0.0` below `0.0`, every NaN above `+inf`). A nested
 aggregation (`col("a").sum.mean`) has no defined cross-group meaning, so it keeps
-the per-group evaluation rather than acquiring one silently.
+the per-group evaluation rather than acquiring one silently. So does an operand
+that reads neighbouring rows — `col("v").shift(1).sum`, a strategy fill, a rank
+(`Expr#element_wise?`): the vectorized tier evaluates the operand once over the
+whole *sorted frame*, so a window there would borrow the previous group's last
+row. "Shift inside each group, then sum" means the group's rows, so those take
+the per-group path (each group's slice is evaluated on its own, with no state to
+carry across boundaries) and pay its ~4 µs a group.
 
 `variance`/`std` are `Arrow.variance`/`Arrow.stddev`, a one-pass Welford kernel
 (`VarianceOptions(ddof:)`) that applies Prism's rule — nil when `count <= ddof`
