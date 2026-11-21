@@ -8,6 +8,36 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Added
 
+- `fill_null(strategy: :forward | :backward)` on `DataFrame`, `LazyFrame`,
+  `Series` and `Expr` — Polars' `fill_null(strategy=...)` over `arrow-cr`'s
+  `fill_null_forward`/`fill_null_backward` kernels (C++ chunk 6). The window is
+  the **whole column's**: a null run that crosses a chunk boundary borrows from
+  the neighbouring chunk. `:forward` streams (the carry is the previous chunk's
+  output); `:backward` evaluates the operand once for the frame and caches the
+  per-chunk slices. A leading (`:forward`) or trailing (`:backward`) null stays
+  null, so the column keeps its nullability; the frame-wide form fills every
+  dtype with a kernel and skips the rest (lists, structs, maps, dictionaries,
+  run-end), while `Series`/`Expr` raise `Prism::DtypeError` naming the column.
+- `Series#+ - * / %` against another series or a `Number`, unary `-`,
+  `Series#sort(order:, nulls:)`, and `Series#head`/`#tail`. Arithmetic and
+  comparisons build the same `Binary`/`Neg` node `Expr` builds over a temporary
+  frame, so `df["a"] / df["b"]` and `col("a") / col("b")` cannot disagree about
+  dtype unification, nulls, integer division by zero, or the `DtypeError` a
+  string operand raises. `sort` returns one chunk (the order changed);
+  `head`/`tail` are views into the existing chunks.
+- `examples/`: a runnable file per Polars user-guide chapter Prism covers —
+  `expressions`, `missing_data`, `aggregation`, `joins`, `lazy` and
+  `time_series` alongside the existing `quickstart` and `parquet`. Each is
+  executed by `spec/examples_spec.cr` (`PRISM_EXAMPLE_SPECS=1`), and
+  `docs/polars-parity.md` maps chapter to file.
+- `make docs-lint` (rumdl over README, CLAUDE.md, `docs/` and `plans/`) is now a
+  gate beside `make lint` and `make test`; it fails loudly when `rumdl` is
+  missing instead of skipping.
+- `Prism::EvalState` and `Expr#element_wise?` (internal, but they define the
+  semantics below): one state per verb call carries the cross-chunk work, and
+  `element_wise?` is the flag predicate pushdown, the Parquet reader and the
+  grouping fallback read.
+
 - `str_to_uppercase`, `str_to_lowercase`, `str_trim`, `str_trim_start` and
   `str_trim_end` expressions, over `arrow-cr`'s UTF-8 kernels (Unicode-aware, like
   Polars' default): `col("x").str_to_uppercase` maps `"héllo"` to `"HÉLLO"`, where
@@ -50,6 +80,43 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Changed
 
+- `shift`, `diff` and `rank` are the **column's**, not the chunk's. A chunk
+  boundary used to start a new window, so `shift(1)` on `[1,2,3,4]` in two chunks
+  returned `[nil,1,nil,3]` (now `[nil,1,2,3]`) and `rank` on `[5,1,4,2]` returned
+  `[2,1,2,1]` (now `[4,1,3,2]`). **Behaviour change**: a multi-chunk frame now
+  answers like the same rows in one chunk.
+- `group_by` output fields claim what a group guarantees: a grouping key keeps
+  its expression's nullability (`false` under `null_keys: :drop`) and an
+  aggregate inherits its operand's, with count-like aggregates never null and
+  `std`/`var` still nullable (`count <= ddof`). **Behaviour change**: an
+  aggregate over a non-null column used to come back nullable.
+- `Prism.concat` unions nullability instead of requiring it to match: a column is
+  nullable when any row-carrying input is. Arrow permits a nullable field to hold
+  no nulls, so the looser flag is always legal; refusing the mix made a computed
+  non-null column unappendable to the same column read from a file.
+  **Behaviour change**: a mixed concat used to raise `Prism::SchemaError`.
+- A predicate that reads neighbouring rows is no longer pushed into a Parquet
+  scan (predicate pushdown requires the whole predicate to be `element_wise?`),
+  and `read_parquet(predicate:)` refuses such a predicate with
+  `Prism::UnsupportedOperation` naming the node. **Behaviour change**: a windowed
+  predicate used to run per reader batch and return different rows than the
+  eager verb.
+- A window or a strategy fill inside a group aggregate is evaluated **per
+  group**, on that group's slice, instead of once over the whole sorted frame.
+  **Behaviour change**: `col("v").shift(1).sum` used to borrow the previous
+  group's last row.
+- `Series` comparisons unify dtypes instead of demanding identical ones, so
+  `df["i"] > df["f"]` widens to `Float64` as the expression already did.
+  **Behaviour change**: a mixed-dtype comparison used to raise
+  `Prism::DtypeError`.
+- Typed frames validate what a row decodes, not the exact Arrow dtype: a
+  `String` field accepts `utf8`/`large_utf8`/`utf8_view`, `Bytes` accepts every
+  binary encoding, and `Time` accepts every timestamp, date and time dtype. The
+  error names the field, the declared type and the accepted dtypes.
+  **Behaviour change**: those columns used to be untypeable.
+- `make examples` runs every example except the interactive viewer, and the
+  examples are documented chapter by chapter.
+
 - `std`/`var` delegate to `Arrow.stddev`/`Arrow.variance`, a one-pass Welford
   kernel, instead of computing `sum((x - mean)^2)` with four kernel passes and two
   full-length temporaries per group: **22.3 ms → 6.2 ms** (3.6x) on 1e6 Float64
@@ -79,6 +146,20 @@ All notable changes to this project are documented here. This project adheres to
   now non-nullable, which is what `select(col("nn").alias("copy"))` already said.
 
 ### Fixed
+
+- A comparison evaluated its computed operand **twice** per chunk: the
+  out-of-range literal fold materialized the operand to read its dtype and then
+  evaluated it again for the kernel. Harmless for a column reference, wrong for
+  anything with per-execution state — a `shift`/`fill_null(strategy:)` predicate
+  advanced its carry twice and answered for the wrong rows.
+- Integer `Series#sum`/`#mean` raised `OverflowError` on a multi-chunk column
+  whose total `Arrow.sum` wraps: the per-chunk fold used Crystal's checked `+`.
+  The fold now uses `&+` for integers, so chunking cannot change a total.
+- `read_parquet` and `Prism.scan_parquet(...).filter(...)` returned different
+  rows from `DataFrame#filter` for a windowed predicate (see the pushdown change
+  above).
+- The typed-frame error message named only the dtype that arrived; it now names
+  the declared Crystal type and what it accepts.
 
 - `read_csv(schema:)` matches the schema to the file **by name**, not by
   position. A schema in another order used to swap two same-typed columns

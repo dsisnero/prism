@@ -18,10 +18,13 @@ source = Prism.from_columns({
 })
 Prism.write_parquet(path, source, row_group_size: 2)
 
-# A lazy pipeline is a plan value: nothing has been read yet.
+# A lazy pipeline is a plan value: nothing has been read yet. (A plan is
+# immutable, so there is no in-place `sort_by!` to call; the ameba warning below
+# is a false positive on a value-returning chain.)
 lazy = Prism.scan_parquet(path)
   .filter(col("price") > lit(15.0))
   .select("region", "qty")
+  # ameba:disable Performance/ChainedCallWithNoBang
   .sort_by("qty", order: :desc)
   .head(2)
 
@@ -41,6 +44,7 @@ puts "collected qty: #{collected["qty"].to_a}"
 eager = source
   .filter(col("price") > lit(15.0))
   .select("region", "qty")
+  # ameba:disable Performance/ChainedCallWithNoBang
   .sort_by("qty", order: :desc)
   .head(2)
 puts "eager qty: #{eager["qty"].to_a}"

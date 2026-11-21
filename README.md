@@ -318,19 +318,21 @@ chapter, is also in [Coming from Polars](docs/polars-parity.md#ported-examples).
 
 ## Status
 
-`0.2.0` is the current release (`v0.2.0`). It adds row materialization
-(`DataFrame#rows` and a generated typed row per schema), interval columns,
-conditionals (`if_else`/`case_when`), set membership (`is_in`), vectorized
-grouped aggregation, a rewritten sort engine with a bounded window, and a
-[Polars mapping](docs/polars-parity.md). The API in this README is implemented,
-tested (554 specs plus opt-in compile and example suites) and measured.
-Deliberately out of scope: no index/row labels, no pivot/melt, no window
-functions, no SQL or string-expression parser, no multi-threaded engine, and no
-async/object store IO. Every Arrow dtype the library accepts materializes into a
-`Prism::Value`, though nested cells come back as containers (`Array(Value)`,
-`Hash`) rather than per-schema structs unless you use a typed schema. The
-[plan's deferred table](plans/plan.md#17-deferred-work) lists every known gap with
-the phase that would close it.
+`0.2.0` is the current release (`v0.2.0`). Since the tag: a `fill_null` strategy
+(`:forward`/`:backward`) whose window is the whole column, window expressions over
+chunked frames (`shift`, `diff`, `rank`), null-correct `group_by` output fields,
+`Series` arithmetic with `sort`/`head`/`tail`, typed frames that validate what a
+row decodes rather than an exact dtype, and a `concat` that unions nullability.
+The API in this README is implemented, tested (778 specs plus opt-in compile and
+example suites) and measured. Deliberately out of scope: no index/row labels, no
+pivot/melt, no `over`-style window functions (the row windows that do exist are
+`shift`, `diff` and `rank`), no SQL or string-expression parser, no
+multi-threaded engine, and no async/object store IO. Every Arrow dtype the library
+accepts materializes into a `Prism::Value`, though nested cells come back as
+containers (`Array(Value)`, `Hash`) rather than per-schema structs unless you use
+a typed schema. The [plan's deferred table](plans/plan.md#17-deferred-work) lists
+every known gap with the phase that would close it, and the
+[changelog](CHANGELOG.md) records what each phase changed.
 
 ## Contributing
 

@@ -108,6 +108,86 @@ also avoids name collisions when `arrow-cr` adds types.
 - Measure before optimizing; put measurements in `bench/` (Phase 9), not in
   comments.
 
+## Expressions that read more than one row
+
+An expression's `eval` sees one chunk, and almost every node is happy with that.
+Three are not: `fill_null(strategy:)`, `shift`/`diff` and `rank`. The rules that
+follow from that (Phases 39–43):
+
+- **A node that reads neighbours goes through `Prism::EvalState`,** never through
+  its own closure over the frame. The verbs build one state per call beside
+  `TypeCache` and the CSE set, and hand it to `EvalContext` with the chunk's
+  position; a derived batch (a group slice, a sorted batch) has no position and
+  is handled within itself.
+- **Pick the cheaper shape by where the neighbour is.** Behind (`:forward`, a
+  positive shift): stream, keeping only the carry. Ahead or everywhere
+  (`:backward`, a negative shift, `rank`): evaluate the operand once for the frame,
+  run the kernel once, cache the per-chunk slices.
+- **Ask the cache before evaluating.** A whole-column node that evaluates its
+  operand and then finds a cached slice pays a full evaluation per chunk for
+  nothing.
+- **Override `element_wise?` to `false`** on every such node. Pushdown, the
+  Parquet reader and the grouping fallback read that flag; a node that forgets it
+  gets pushed into a reader that sees a subset of rows.
+- **Specify the two-chunk case.** A window bug is invisible on a single batch: it
+  produces the right answer for the wrong reason and a different answer once the
+  frame is split.
+
+## Folding partial results
+
+Reduce per chunk, then fold the partials. The fold must use the **same overflow
+rule as the kernel** it folds: `Arrow.sum` wraps, so an integer sum folds with
+Crystal's `&+`; a checked `+` makes the answer depend on how many chunks the
+column arrived in (Phase 46). Floats have no `&+`, so the fold branches on
+`Int::Primitive` with a macro rather than at run time.
+
+## Schema claims
+
+- **A claim must be true, and it belongs to the verb that knows the fact.** A
+  group is never empty, so `group_by` may claim non-null where a whole-column
+  aggregate over a zero-row frame may not; `Agg#nullable?` therefore stays
+  conservative and `GroupBy#result_schema` applies the group fact.
+- **Union a claim, never intersect it.** `concat` marks a column nullable when any
+  row-carrying input is; the looser flag is always legal (Arrow allows a nullable
+  field to hold no nulls), while the tighter one is a promise about data the frame
+  has not seen.
+- **Validation must match the decoder.** Typed frames validate with
+  `Typed.accepts?` — "does this column decode to the declared Crystal type?" — not
+  with the exact dtype the declaration builds. A check stricter than the consumer
+  rejects data that works.
+- **Do not evaluate to learn a dtype.** `fold_out_of_range` reads
+  `operand.dtype(schema)`; probing by evaluating costs a second evaluation per
+  chunk and corrupts any node with per-execution state (Phase 41).
+
+## Crystal arithmetic and conversion, at the pin
+
+Verified against Crystal 1.22.3, because a port that assumes otherwise is wrong:
+
+- `+ - * **` are **checked** and raise `OverflowError`; `&+ &- &* &**` wrap.
+- `to_i8`/`to_u8` raise when the value does not fit; `to_i8!`/`to_u8!` **wrap**
+  (`300 → 44`, `128 → -128`, `(-1).to_u8! → 255`), which is exactly Polars'
+  `CastOptions::Overflowing` for integer sources. Float sources are different:
+  `to_i8!` on `300.7` truncates then wraps (`-16`), and Polars does **not** wrap
+  float→integer at all.
+- **Mixed-width arithmetic runs in the left operand's type.** `2 * day` with
+  `day : Int64` raises `OverflowError` because `2` is an `Int32`; `day * 2` stays
+  `Int64`. Put the wide side first, or suffix the literal (`2_i64`).
+- `unsafe_as` reinterprets bytes and requires equal sizes; it is not a numeric
+  conversion. `unsafe_trunc` does not exist.
+
+## One rule, one place
+
+- **A duplicated rule drifts.** `Series#compare` once restated the coercion rule
+  and disagreed with it (it refused a widening the expression performs); Series
+  arithmetic and comparisons now build the same `Binary` node over a temporary
+  frame, so there is nothing to drift.
+- **Composition is a contract too.** `diff` is `col - col.shift(n)`; pinning
+  `diff`'s chunked values is what stops a future rewrite from bypassing the
+  window.
+- **A mirror assertion is the red state.** When a rule changes, its old spec
+  states the old behaviour; rewriting that spec *first* is what makes the change
+  a decision rather than an accident.
+
 ## Review checklist
 
 - [ ] New public API is documented and listed in the plan's API section if
@@ -116,3 +196,8 @@ also avoids name collisions when `arrow-cr` adds types.
 - [ ] Chunking behaviour is deliberate and tested.
 - [ ] No `lib/` changes; no `module Arrow`/`module Parquet` blocks.
 - [ ] `make format-check lint docs-lint test` passes.
+- [ ] Anything reading neighbouring rows overrides `element_wise?` and has a
+      two-chunk spec.
+- [ ] Anything folding partials uses the kernel's overflow rule.
+- [ ] A tightened schema claim was checked against `concat`, `hstack` and `join`.
+- [ ] Docs claims that name a verb have a runnable line (an example or a spec).

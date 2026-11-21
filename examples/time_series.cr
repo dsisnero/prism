@@ -15,7 +15,7 @@ day = 86_400_000_000_i64
 # first would raise here; `day * 2` keeps the wide side. docs/coding-guidelines.md
 # records the rule.
 batch = Arrow::RecordBatch.from_columns({
-  at:    Arrow::PrimitiveArray(Int64).from_values([micros, micros + day, micros + day * 2, micros + day * 3])
+  at: Arrow::PrimitiveArray(Int64).from_values([micros, micros + day, micros + day * 2, micros + day * 3])
     .with_data_type(Arrow::DataType.timestamp(Arrow::TimeUnit::Microsecond)),
   value: Arrow::Int64Array.from_values([10_i64, 12_i64, 9_i64, 15_i64]),
 })

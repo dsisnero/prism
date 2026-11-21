@@ -39,12 +39,12 @@ make docs-lint   # Markdown; needs `rumdl` (see development.md#prerequisites)
 make test
 ```
 
-All three must pass before changing anything. The first `make test` compiles
-`arrow-cr` and `parquet-cr` and takes roughly 20–60 s on a warm cache; expect
-longer from cold.
+All three must pass before changing anything — the suite is 778 examples. The
+first `make test` compiles `arrow-cr` and `parquet-cr` and takes roughly 20–60 s
+on a warm cache; expect longer from cold.
 
 Before a release, also run the opt-in suites — they shell out to the compiler and
-are skipped by `make test`:
+are skipped by `make test` (783 examples with both):
 
 ```bash
 PRISM_COMPILE_SPECS=1 PRISM_EXAMPLE_SPECS=1 make test
@@ -53,7 +53,9 @@ PRISM_COMPILE_SPECS=1 PRISM_EXAMPLE_SPECS=1 make test
 ## 5. Pick the next feature
 
 Take the first unchecked item in **Next up** (or the next `[ ]` in the current
-phase). For each feature:
+phase). The named probe surfaces are all covered now, so a new phase usually
+starts from one of: a consumer report, a dtype `arrow-cr` gains, an untried verb
+combination, or a measurement that disagrees with a §14 claim. For each feature:
 
 1. Confirm what the dependency actually provides before designing around it —
    read the relevant file under `lib/arrow-cr/src/` or `lib/parquet-cr/src/`.

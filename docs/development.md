@@ -59,15 +59,20 @@ refuses two sources for one name.
 
 - Crystal **1.22.2** or newer (`shard.yml` pins `>= 1.22.2`)
 - `shards`
-- `ameba` for lint, `rumdl` for Markdown lint (`make docs-lint`)
+- `ameba` for lint, `rumdl` for Markdown lint (`make docs-lint`, a gate: it
+  fails loudly when `rumdl` is missing rather than skipping)
 - A C toolchain for `snappy`, `brotli`, `zinc`, `flint` (Parquet compression)
 
 ## First run
 
 ```bash
-make install   # shards install
-make test      # crystal spec
+make install     # shards install
+make test        # crystal spec (778 examples)
+make docs-lint   # rumdl over README, CLAUDE.md, docs/ and plans/
 ```
+
+`make all` runs the three gates in the order CI would: `format-check`, `lint`,
+`docs-lint`, `test`.
 
 The first compile is slow: `arrow-cr` is ~42k lines and `parquet-cr` ~52k, and
 Crystal compiles both into every spec binary. A warm run of the full suite is
@@ -163,6 +168,22 @@ If a kernel is missing or returns a wrong result:
 
 Never edit `lib/*/src/` and commit — the symlink means the change lands in the
 dependency's working tree, not this repo, and it will silently disappear.
+
+## Where things live
+
+`src/prism/` is split by concern rather than by verb:
+
+| Directory / file | What it owns |
+| --- | --- |
+| `expression/` | the AST (`nodes.cr`, `kernel_nodes.cr`), evaluation (`expr.cr`: `EvalContext`, `EvalState`, `Datums`), coercion, literals, CSE, the type cache |
+| `verbs/` | `select`, `filter`, `mutate` (`with_column`, `cast`, `fill_null`), `sort`, `distinct` |
+| `plan/` | the lazy plan nodes, optimizer, scans |
+| `io/` | `parquet.cr`, `csv.cr`, `ipc.cr` |
+| `group_by.cr`, `grouped_agg.cr` | grouping, the vectorized aggregate tier, per-group fallbacks |
+| `join.cr`, `combine.cr` | joins, `concat`, `hstack` |
+| `series.cr`, `values.cr` | the column type and value materialization |
+| `typed.cr` | `define_schema`, typed frames and rows |
+| `sort_engine.cr`, `row_keys.cr` | the dtype-driven sort decision and row encoding |
 
 ## Environment notes
 

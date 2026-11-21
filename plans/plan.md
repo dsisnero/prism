@@ -250,7 +250,9 @@ A library that makes Arrow-backed tabular data pleasant in Crystal:
 ## 2. Non-goals for v0.1
 
 - No index/row-label semantics (pandas `set_index`). Rows are positional.
-- No `pivot`, `melt`, window functions, or time-series resampling.
+- No `pivot`, `melt`, `over`-style window functions, or time-series resampling.
+  (`shift`, `diff` and `rank` are row windows that exist; an `over(partition_by)`
+  frame does not.)
 - No SQL surface, no query-string parser.
 - No multi-threaded execution engine; the optimizer is rule-based and
   single-threaded.

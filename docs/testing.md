@@ -16,25 +16,32 @@ one. Batch your edits rather than running after each line.
 ## Layout
 
 ```text
-spec/spec_helper.cr        # requires ../src/prism
-spec/prism/dataframe_spec.cr
-spec/prism/series_spec.cr
-spec/prism/values_spec.cr
-spec/prism/expr_spec.cr
-spec/prism/expr_eval_spec.cr
-spec/prism/verbs_spec.cr
-spec/prism/group_by_spec.cr
-spec/prism/join_spec.cr
-spec/prism/io/parquet_spec.cr
-spec/prism/io/csv_spec.cr
-spec/prism/lazy_spec.cr
-spec/prism/optimizer_spec.cr
-spec/prism/typed_schema_spec.cr
-spec/prism/display_spec.cr
+spec/spec_helper.cr              # requires ../src/prism
+spec/support/                    # shared frames and the dtype matrix
+
+spec/prism/dataframe_spec.cr     # construction, slicing, rows, equality
+spec/prism/series_spec.cr        # the column type: values, masks, reductions
+spec/prism/series_ops_spec.cr    # arithmetic, sort, head/tail, dtype unification
+spec/prism/values_spec.cr        # Value materialization per dtype
+spec/prism/expr_spec.cr          # the expression AST and its typing
+spec/prism/kernel_specs         # expr_kernels_spec, window_chunks_spec
+spec/prism/verbs_spec.cr         # select/filter/with_column/cast/fill_null/...
+spec/prism/group_by_spec.cr      # keys, aggregates, windows inside an aggregate
+spec/prism/join_spec.cr          # joins, suffixing, Prism.concat, hstack
+spec/prism/lazy_spec.cr          # the plan, collect, explain, pushdown
+spec/prism/expression_plan_spec.cr # per-chunk evaluation, CSE, the type cache
+spec/prism/typed_spec.cr         # define_schema, typed rows, validation
+spec/prism/nullability_spec.cr   # the one nullable? rule, eager and planned
+spec/prism/parity_spec.cr        # eager and lazy spellings agree
+spec/prism/property_spec.cr      # seeded oracles against hand-written references
+spec/prism/io/                   # csv, ipc, parquet and the round-trip oracle
+spec/examples_spec.cr            # opt-in: every example runs and prints
 ```
 
 Specs mirror `src/prism/`. A new source file with non-trivial logic gets a
-matching spec file, even if it only holds shared helpers.
+matching spec file, even if it only holds shared helpers. Feature-named files
+(`cast_strict_spec`, `fill_null_strategy_spec`, `window_chunks_spec`) hold the
+semantics that a verb's own spec would have buried.
 
 ## What every feature must test
 
@@ -48,6 +55,14 @@ matching spec file, even if it only holds shared helpers.
    column; incompatible dtypes raise `Prism::DtypeError`.
 6. **Chunking** — element-wise verbs preserve the chunk count; ordering verbs
    collapse to one batch (see [architecture.md](architecture.md#chunking)).
+7. **The chunked surface** — for anything that reads neighbouring rows or values
+   (`shift`, `diff`, `rank`, `fill_null(strategy:)`), the same rows in one chunk
+   and in several must give the same answer. A seeded comparison against a
+   row-at-a-time reference is the cheapest version; a hand-written expectation per
+   boundary is the version that catches a bug in the first place.
+8. **Claims that can be checked** — if a verb says a field is non-null, assert no
+   nulls in it; if a plan says a predicate was pushed, assert `explain` says so;
+   if a Series verb duplicates an expression rule, assert the two agree.
 
 ## Expressions
 
@@ -136,6 +151,10 @@ environment variable and run before a release:
 PRISM_COMPILE_SPECS=1 crystal spec spec/prism/typed_spec.cr
 ```
 
+`PRISM_COMPILE_SPECS=1` adds one example to the suite (and ~13 s);
+`PRISM_EXAMPLE_SPECS=1` adds the ten example specs (~2.5 min, one dependency
+compile per file). The plan's **Gates** line records the current totals.
+
 The typed-schema spec asserts that a misspelt field **fails** to compile:
 
 ```crystal
@@ -169,6 +188,10 @@ reference over seeded random frames (120 rows, six seeds, under 100 ms):
 | float keys | canonical key (`-0.0`→`0.0`, one NaN) |
 | lazy vs eager | same pipeline both ways, for verbs and for the optimizer |
 | chunked vs single batch | the same rows split into three batches |
+| `shift`/`diff` over chunks | a row-at-a-time reference with random cut points |
+| `rank` over chunks | the single-chunk answer, which is the definition |
+| narrow-integer `sum` over chunks | `Arrow.sum` of the same values (it wraps) |
+| typed rows | `DataFrame#rows`, row for row, including nulls |
 
 The multi-key sort oracle is the one that watches the engine's decision table:
 its four key sets land on the row-encoded path (two variable-length keys), the
