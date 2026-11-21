@@ -27,9 +27,9 @@ All notable changes to this project are documented here. This project adheres to
   `head`/`tail` are views into the existing chunks.
 - `examples/`: a runnable file per Polars user-guide chapter Prism covers —
   `expressions`, `missing_data`, `aggregation`, `joins`, `lazy` and
-  `time_series` alongside the existing `quickstart` and `parquet`. Each is
-  executed by `spec/examples_spec.cr` (`PRISM_EXAMPLE_SPECS=1`), and
-  `docs/polars-parity.md` maps chapter to file.
+  `time_series` alongside the existing `quickstart` and `parquet`. Run one with
+  `crystal run examples/<name>.cr`, or all of them with `make examples`;
+  `docs/polars-parity.md` maps each chapter to its file.
 - `make docs-lint` (rumdl over README, CLAUDE.md, `docs/` and `plans/`) is now a
   gate beside `make lint` and `make test`; it fails loudly when `rumdl` is
   missing instead of skipping.
@@ -37,7 +37,6 @@ All notable changes to this project are documented here. This project adheres to
   semantics below): one state per verb call carries the cross-chunk work, and
   `element_wise?` is the flag predicate pushdown, the Parquet reader and the
   grouping fallback read.
-
 - `str_to_uppercase`, `str_to_lowercase`, `str_trim`, `str_trim_start` and
   `str_trim_end` expressions, over `arrow-cr`'s UTF-8 kernels (Unicode-aware, like
   Polars' default): `col("x").str_to_uppercase` maps `"héllo"` to `"HÉLLO"`, where
@@ -73,10 +72,6 @@ All notable changes to this project are documented here. This project adheres to
   Enumerable(SortKey))` takes the key list the eager verb already accepted. All
   three used to be compile errors, because a Crystal typed splat cannot be called
   with zero arguments and the lazy surface had no separate no-argument overload.
-- `spec/prism/parity_spec.cr` pins the lazy surface against the eager one with a
-  24-row call-shape table (zero-argument forms, key lists, names/exprs,
-  expr/block, both `cast` and `fill_null` forms, …), comparing schema and frame
-  for each, so a verb that gains a shape eagerly cannot silently lack it lazily.
 
 ### Changed
 
@@ -114,17 +109,12 @@ All notable changes to this project are documented here. This project adheres to
   binary encoding, and `Time` accepts every timestamp, date and time dtype. The
   error names the field, the declared type and the accepted dtypes.
   **Behaviour change**: those columns used to be untypeable.
-- `make examples` runs every example except the interactive viewer, and the
-  examples are documented chapter by chapter.
-
 - `std`/`var` delegate to `Arrow.stddev`/`Arrow.variance`, a one-pass Welford
   kernel, instead of computing `sum((x - mean)^2)` with four kernel passes and two
   full-length temporaries per group: **22.3 ms → 6.2 ms** (3.6x) on 1e6 Float64
   with 20% nulls. The contract is unchanged (ddof, nulls skipped, nil when
-  `count <= ddof`) and is pinned by `spec/prism/aggregates_spec.cr`. `mean` stays
-  Prism's `sum / count`, which measures faster than the new `Arrow.mean` kernel
-  (2.5 ms against 5.0 ms).
-
+  `count <= ddof`). `mean` stays Prism's `sum / count`, which measures faster
+  than the new `Arrow.mean` kernel (2.5 ms against 5.0 ms).
 - `cast` never invents nulls: a value the target dtype cannot represent (`"abc"`
   to `Int64`, `300` to `Int8`, `NaN` to `Int64`) raises `Prism::DtypeError`
   naming the column, the count and a sample value instead of becoming null — on
@@ -160,7 +150,6 @@ All notable changes to this project are documented here. This project adheres to
   above).
 - The typed-frame error message named only the dtype that arrived; it now names
   the declared Crystal type and what it accepts.
-
 - `read_csv(schema:)` matches the schema to the file **by name**, not by
   position. A schema in another order used to swap two same-typed columns
   silently (`b` holding `a`'s values) and a schema whose names the file did not
@@ -187,18 +176,6 @@ All notable changes to this project are documented here. This project adheres to
 - `col("a").coalesce(col("b"))` compiles: the operand array inferred `Array(Col)`
   and only mixed-type operands type-checked, so two plain columns were a compile
   error.
-
-### Added
-
-- `spec/prism/io/roundtrip_spec.cr`, the format oracle: 29 dtypes (every numeric
-  width, boolean, utf8/large-utf8, binary, date32/64, time32/64, timestamp with
-  and without a timezone, duration, interval, decimal, null, dictionary, list,
-  fixed-size list, struct, map) each with a null in the middle, round-tripped
-  through Parquet, IPC and CSV, plus zero-row, chunked, all-null and
-  quoted/unicode/empty-name frames. Parquet and IPC are exact; CSV is exact with
-  `schema:` and value-preserving without it. The matrix lives in
-  `spec/support/dtypes.cr`, so a new dtype joins the oracle instead of getting a
-  fourth happy-path spec.
 
 ### Dependencies
 
