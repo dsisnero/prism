@@ -39,12 +39,12 @@ make docs-lint   # Markdown; needs `rumdl` (see development.md#prerequisites)
 make test
 ```
 
-All three must pass before changing anything — the suite is 778 examples. The
-first `make test` compiles `arrow-cr` and `parquet-cr` and takes roughly 20–60 s
-on a warm cache; expect longer from cold.
+All three must pass before changing anything. The first `make test` compiles
+`arrow-cr` and `parquet-cr` and takes roughly 20–60 s on a warm cache; expect
+longer from cold.
 
 Before a release, also run the opt-in suites — they shell out to the compiler and
-are skipped by `make test` (783 examples with both):
+are skipped by `make test`:
 
 ```bash
 PRISM_COMPILE_SPECS=1 PRISM_EXAMPLE_SPECS=1 make test

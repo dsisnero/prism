@@ -201,3 +201,7 @@ Verified against Crystal 1.22.3, because a port that assumes otherwise is wrong:
 - [ ] Anything folding partials uses the kernel's overflow rule.
 - [ ] A tightened schema claim was checked against `concat`, `hstack` and `join`.
 - [ ] Docs claims that name a verb have a runnable line (an example or a spec).
+- [ ] Docs describe how to test, not what the suite currently covers: no spec
+      counts, no per-file coverage lists. The plan's **Gates** line is the single
+      record of the suite's size, and the Polars page is the single record of the
+      examples.

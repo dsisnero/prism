@@ -16,32 +16,20 @@ one. Batch your edits rather than running after each line.
 ## Layout
 
 ```text
-spec/spec_helper.cr              # requires ../src/prism
-spec/support/                    # shared frames and the dtype matrix
-
-spec/prism/dataframe_spec.cr     # construction, slicing, rows, equality
-spec/prism/series_spec.cr        # the column type: values, masks, reductions
-spec/prism/series_ops_spec.cr    # arithmetic, sort, head/tail, dtype unification
-spec/prism/values_spec.cr        # Value materialization per dtype
-spec/prism/expr_spec.cr          # the expression AST and its typing
-spec/prism/kernel_specs         # expr_kernels_spec, window_chunks_spec
-spec/prism/verbs_spec.cr         # select/filter/with_column/cast/fill_null/...
-spec/prism/group_by_spec.cr      # keys, aggregates, windows inside an aggregate
-spec/prism/join_spec.cr          # joins, suffixing, Prism.concat, hstack
-spec/prism/lazy_spec.cr          # the plan, collect, explain, pushdown
-spec/prism/expression_plan_spec.cr # per-chunk evaluation, CSE, the type cache
-spec/prism/typed_spec.cr         # define_schema, typed rows, validation
-spec/prism/nullability_spec.cr   # the one nullable? rule, eager and planned
-spec/prism/parity_spec.cr        # eager and lazy spellings agree
-spec/prism/property_spec.cr      # seeded oracles against hand-written references
-spec/prism/io/                   # csv, ipc, parquet and the round-trip oracle
-spec/examples_spec.cr            # opt-in: every example runs and prints
+spec/spec_helper.cr   # requires ../src/prism
+spec/support/         # shared frames and the dtype matrix
+spec/prism/           # mirrors src/prism/, plus io/
+spec/examples_spec.cr # opt-in: every example runs and prints
 ```
 
-Specs mirror `src/prism/`. A new source file with non-trivial logic gets a
-matching spec file, even if it only holds shared helpers. Feature-named files
-(`cast_strict_spec`, `fill_null_strategy_spec`, `window_chunks_spec`) hold the
-semantics that a verb's own spec would have buried.
+Specs mirror `src/prism/`, so where a test lives is implied by what it tests: a
+new source file with non-trivial logic gets a matching spec file, even if it only
+holds shared helpers. A semantics-heavy feature may also add a feature-named file
+next to the verb it belongs to; that is a naming choice, not a second layer.
+
+**Do not record the suite's size or a per-file coverage list in the docs.** They
+rot within a phase, and the plan's **Gates** line is the one place that tracks
+them.
 
 ## What every feature must test
 
@@ -151,9 +139,9 @@ environment variable and run before a release:
 PRISM_COMPILE_SPECS=1 crystal spec spec/prism/typed_spec.cr
 ```
 
-`PRISM_COMPILE_SPECS=1` adds one example to the suite (and ~13 s);
-`PRISM_EXAMPLE_SPECS=1` adds the ten example specs (~4 min, one dependency
-compile per file). The plan's **Gates** line records the current totals.
+Both suites are opt-in because they shell out to the compiler, and the example
+specs cost one dependency compile per file. The plan's **Gates** line records how
+many examples each adds.
 
 The typed-schema spec asserts that a misspelt field **fails** to compile:
 
@@ -217,11 +205,9 @@ PRISM_EXAMPLE_SPECS=1 crystal spec spec/examples_spec.cr
 Each example prints a few stable summary lines (`rows read: 5`, `projection:
 [region, qty]`), and the spec asserts on those rather than on table formatting.
 `examples/viewer.cr` needs a terminal, so it is only compiled
-(`crystal build --no-codegen`). Eight files carry markers — `quickstart`,
-`expressions`, `missing_data`, `aggregation`, `joins`, `lazy`, `time_series` and
-`parquet` — and six of them mirror a Polars user-guide chapter (see
-[Coming from Polars](polars-parity.md#ported-examples)). `make examples` runs the
-same set outside the spec runner.
+(`crystal build --no-codegen`). `make examples` runs the same set outside the spec
+runner. Which examples exist, and which Polars chapter each mirrors, is documented
+once in [Coming from Polars](polars-parity.md#ported-examples) rather than here.
 
 ## Determinism
 

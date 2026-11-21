@@ -323,10 +323,10 @@ chapter, is also in [Coming from Polars](docs/polars-parity.md#ported-examples).
 chunked frames (`shift`, `diff`, `rank`), null-correct `group_by` output fields,
 `Series` arithmetic with `sort`/`head`/`tail`, typed frames that validate what a
 row decodes rather than an exact dtype, and a `concat` that unions nullability.
-The API in this README is implemented, tested (778 specs plus opt-in compile and
-example suites) and measured. Deliberately out of scope: no index/row labels, no
-pivot/melt, no `over`-style window functions (the row windows that do exist are
-`shift`, `diff` and `rank`), no SQL or string-expression parser, no
+The API in this README is implemented, tested and measured; the plan's **Gates**
+line records the current suite size. Deliberately out of scope: no index/row
+labels, no pivot/melt, no `over`-style window functions (the row windows that do
+exist are `shift`, `diff` and `rank`), no SQL or string-expression parser, no
 multi-threaded engine, and no async/object store IO. Every Arrow dtype the library
 accepts materializes into a `Prism::Value`, though nested cells come back as
 containers (`Array(Value)`, `Hash`) rather than per-schema structs unless you use

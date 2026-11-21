@@ -67,7 +67,7 @@ refuses two sources for one name.
 
 ```bash
 make install     # shards install
-make test        # crystal spec (778 examples)
+make test        # crystal spec
 make docs-lint   # rumdl over README, CLAUDE.md, docs/ and plans/
 ```
 
@@ -92,8 +92,8 @@ into `temp/bench/`, so nothing is committed.
 src/prism.cr            # entrypoint: requires everything, Prism::VERSION
 src/prism/              # all library code, one directory per concern
 spec/                   # mirrors src/prism/
-examples/               # runnable README workflows (make examples); six follow
-                        # the Polars user guide chapter by chapter
+examples/               # runnable README workflows (make examples); the Polars
+                        # chapter mapping lives in docs/polars-parity.md
 bench/                  # benchmarks (make bench); see docs/benchmarks.md
 plans/plan.md           # implementation plan — the resume source of truth
 docs/                   # operator docs, linked from README
