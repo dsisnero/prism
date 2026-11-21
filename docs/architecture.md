@@ -92,6 +92,18 @@ Kernels belong to Arrow; this library's job is to not add copies.
 `Series` holds `Array(Arrow::ArrayBase)` rather than a chunked-array type because
 `arrow-rs` deliberately has none and recommends exactly this representation.
 
+A `Series` verb that produces a column rather than a scalar — arithmetic, a
+comparison, a negation — is the expression with a different entry point: it builds
+one `Binary`/`Neg` node over a temporary frame holding the series (and the other
+series, under a fixed `__series_left`/`__series_right` name so a column named like
+the pair cannot collide), evaluates it through `DataFrame#with_column`, and takes
+the column back. That is what keeps `df["a"] / df["b"]` and `col("a") / col("b")`
+from disagreeing about dtype unification, null propagation, integer division by
+zero, or the `DtypeError` a string operand raises; the coercion rule lives in one
+place, not two. Two series with different chunking are consolidated first, because
+equal chunk *counts* do not mean equal boundaries. `sort` returns one chunk (the
+row order changed), while `head`/`tail` are views into the existing chunks.
+
 ### Rows: two boundaries, one shape
 
 Columns are the primary representation; rows are a convenience at the edge, and

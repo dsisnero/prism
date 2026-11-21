@@ -10,6 +10,12 @@ module Prism
   # Everything here works chunk-at-a-time. Materialization happens only at the
   # edges — `#to_a`, `#to_arrow`, and `#each` — never inside an aggregate.
   class Series
+    # Column names inside the temporary frame a series verb evaluates against.
+    # They are fixed rather than derived from `@name`, so a series named like the
+    # other operand cannot collide with it.
+    LEFT_COLUMN  = "__series_left"
+    RIGHT_COLUMN = "__series_right"
+
     getter name : String
     getter chunks : Array(Arrow::ArrayBase)
     getter dtype : Arrow::DataType
@@ -229,12 +235,13 @@ module Prism
 
     # Element-wise comparisons, producing a boolean series.
     #
-    # `==`, `!=`, `<`, `<=`, `>`, `>=` accept another series or a scalar. A
-    # series comparison requires the same dtype and length; a scalar comparison
-    # coerces through `Prism::Coerce.with_literal`, so `series > 10` casts `10`
-    # to the column's dtype when that is lossless and widens both sides
-    # otherwise — the same rule expressions follow (§8.2). Comparing a numeric
-    # series with a string raises `Prism::DtypeError`.
+    # `==`, `!=`, `<`, `<=`, `>`, `>=` accept another series or a scalar. Both
+    # forms run through the expression layer (`Prism::Binary` over a temporary
+    # frame), so the coercion rule is the one `col("a") > col("b")` follows:
+    # `series > 10` casts `10` to the column's dtype when that is lossless and
+    # widens both sides otherwise (§8.2), and an `Int64` series can be compared
+    # with a `Float64` one. Comparing a numeric series with a string still raises
+    # `Prism::DtypeError`.
     #
     # The result is built for `DataFrame#filter`, which takes a boolean mask:
     #
@@ -295,6 +302,63 @@ module Prism
       compare(BinaryOp::GtEq, other)
     end
 
+    # Element-wise arithmetic, producing a series with the left operand's name.
+    #
+    # The same expression nodes the `Expr` operators build, evaluated over a
+    # temporary one- or two-column frame, so dtype unification, null propagation,
+    # integer division by zero (`Arrow` raises) and the `DtypeError` for a string
+    # column all behave exactly as `col("a") + col("b")` does. A series of a
+    # different name is combined by position; its name is not used.
+    #
+    # ```
+    # df["price"] * df["qty"]
+    # df["price"] * 1.2
+    # ```
+    def +(other : Series) : Series
+      elementwise(BinaryOp::Add, other)
+    end
+
+    def +(other : Number) : Series
+      elementwise(BinaryOp::Add, other)
+    end
+
+    def -(other : Series) : Series
+      elementwise(BinaryOp::Sub, other)
+    end
+
+    def -(other : Number) : Series
+      elementwise(BinaryOp::Sub, other)
+    end
+
+    def *(other : Series) : Series
+      elementwise(BinaryOp::Mul, other)
+    end
+
+    def *(other : Number) : Series
+      elementwise(BinaryOp::Mul, other)
+    end
+
+    def /(other : Series) : Series
+      elementwise(BinaryOp::Div, other)
+    end
+
+    def /(other : Number) : Series
+      elementwise(BinaryOp::Div, other)
+    end
+
+    def %(other : Series) : Series
+      elementwise(BinaryOp::Rem, other)
+    end
+
+    def %(other : Number) : Series
+      elementwise(BinaryOp::Rem, other)
+    end
+
+    # Negation, as `-series` (`Expr#-` builds the same `Neg` node).
+    def - : Series
+      run_expression(one_column_schema, @chunks.map { |chunk| [chunk] }, Neg.new(left_column))
+    end
+
     # Structural equality: name, dtype and chunk contents.
     def same_as?(other : Series) : Bool
       @name == other.name && @dtype == other.dtype && @chunks == other.chunks
@@ -314,6 +378,41 @@ module Prism
 
       selected = Arrow::PrimitiveArray(UInt32).from_values(kept)
       Series.new(@name, [Arrow.take(array, selected)] of Arrow::ArrayBase, @dtype)
+    end
+
+    # Sorts the values, ascending with nulls last unless asked otherwise —
+    # `DataFrame#sort_by`'s defaults, so the two spellings agree.
+    #
+    # Sorting reorders rows, so the result is one chunk whatever the input's
+    # chunking was. An empty or single-row series is returned as it is.
+    def sort(*, order : Symbol = :asc, nulls : Symbol = :last) : Series
+      return self if size <= 1
+
+      column = to_arrow
+      options = Arrow::SortOptions.new(order == :desc, nulls == :first)
+      indices = SortEngine.indices([Arrow::SortColumn.new(column, options)])
+
+      Series.new(@name, [Arrow.take(column, indices)] of Arrow::ArrayBase, @dtype)
+    end
+
+    # The first `count` rows, as views into the existing chunks — nothing is
+    # copied unless a row has to be cut out of the middle of a chunk.
+    #
+    # Raises `ArgumentError` for a negative count and returns the series itself
+    # when the count covers it, exactly as `DataFrame#head` does.
+    def head(count : Int) : Series
+      raise ArgumentError.new("count must be >= 0 (got #{count})") if count < 0
+      return self if count >= size
+
+      slice_rows(0, count.to_i64)
+    end
+
+    # The last `count` rows, with the same rule as `#head`.
+    def tail(count : Int) : Series
+      raise ArgumentError.new("count must be >= 0 (got #{count})") if count < 0
+      return self if count >= size
+
+      slice_rows(size - count.to_i64, count.to_i64)
     end
 
     # Number of distinct values, with null counted as one value (Polars'
@@ -493,59 +592,117 @@ module Prism
 
     # Chunk pairs for an element-wise operation. Series whose chunking differs
     # are consolidated first; equal chunking is used as-is.
-    private def comparable_chunks(other : Series) : Array(Tuple(Arrow::ArrayBase, Arrow::ArrayBase))
-      if @chunks.size == other.chunks.size
-        @chunks.zip(other.chunks).map { |(left, right)| {left, right} }
-      else
-        [{to_arrow, other.to_arrow}]
-      end
+    private def compare(op : BinaryOp, other : Series) : Series
+      elementwise(op, other)
     end
 
-    # Series-versus-series comparison: both sides must already agree.
-    private def compare(op : BinaryOp, other : Series) : Series
-      unless other.dtype == @dtype
-        raise DtypeError.new(
-          "#{@name.inspect}: cannot compare dtype #{@dtype} with #{other.dtype}"
-        )
-      end
+    private def compare(op : BinaryOp, other : LiteralInput) : Series
+      run_expression(
+        one_column_schema,
+        @chunks.map { |chunk| [chunk] },
+        Binary.new(op, left_column, Prism.lit(other)),
+      )
+    end
+
+    # The comparative and arithmetic core: `self <op> other` as an expression over
+    # a temporary frame. Doing it this way is what keeps a Series verb and its
+    # `Expr` spelling from drifting — one coercion rule, one dtype rule, one
+    # kernel, one error.
+    private def elementwise(op : BinaryOp, other : Series) : Series
       unless other.size == size
         raise ArgumentError.new(
-          "#{@name.inspect}: cannot compare #{size} rows with #{other.size}"
+          "#{@name.inspect}: cannot combine #{size} rows with #{other.size}"
         )
       end
 
-      chunks = comparable_chunks(other).map do |(left, right)|
-        Kernels.apply_op(op, left, right)
-      end
+      schema = Arrow::Schema.new([
+        Arrow::Field.new(LEFT_COLUMN, @dtype, true),
+        Arrow::Field.new(RIGHT_COLUMN, other.dtype, true),
+      ])
+      columns = aligned_with(other).map { |(left, right)| [left, right] }
+      expression = Binary.new(op, left_column, Prism.col(RIGHT_COLUMN))
 
-      Series.new(@name, chunks, Arrow::DataType.boolean)
+      run_expression(schema, columns, expression)
     end
 
-    # Series-versus-scalar comparison, coerced by the same rule expressions use.
-    private def compare(op : BinaryOp, other : LiteralInput) : Series
-      array = literal_array(other)
-      target = Coerce.with_literal(@dtype, array.data_type)
-      scalar = Coerce.cast(Arrow::Scalar(Arrow::ArrayBase).new(array), target)
-
-      chunks = @chunks.map do |chunk|
-        column = chunk.data_type == target ? chunk : Arrow.cast(chunk, target)
-        Kernels.apply_op(op, column, scalar)
-      end
-
-      Series.new(@name, chunks, Arrow::DataType.boolean)
+    private def elementwise(op : BinaryOp, other : Number) : Series
+      run_expression(
+        one_column_schema,
+        @chunks.map { |chunk| [chunk] },
+        Binary.new(op, left_column, Prism.lit(other)),
+      )
     end
 
-    # Normalizes a scalar the way `Prism.lit` does, so a comparison does not
-    # depend on the width Crystal inferred for the literal.
-    private def literal_array(value : LiteralInput) : Arrow::ArrayBase
-      normalized = case value
-                   when Int8, Int16, Int32, Int64, Int128      then value.to_i64
-                   when UInt8, UInt16, UInt32, UInt64, UInt128 then value.to_u64
-                   when Float32, Float64                       then value.to_f64
-                   else                                             value
-                   end
+    # Runs `expression` over a frame built from `columns` (one entry per chunk) and
+    # returns the result as a series. The dtype comes from the expression, so an
+    # empty series answers with an empty column of the right type instead of
+    # raising.
+    private def run_expression(
+      schema : Arrow::Schema,
+      columns : Array(Array(Arrow::ArrayBase)),
+      expression : Expr,
+    ) : Series
+      dtype = expression.dtype(schema)
+      return Series.new(@name, [] of Arrow::ArrayBase, dtype) if columns.empty?
 
-      Literals.array(normalized)
+      batches = columns.map { |row| Arrow::RecordBatch.try_new(schema, row) }
+      DataFrame.new(schema, batches).with_column(@name, expression)[@name]
+    rescue error : DtypeError
+      # The expression names the dtypes it could not combine; a series verb can
+      # also name the column, which is what every other Series error does.
+      raise DtypeError.new("#{@name.inspect}: #{error.message}")
+    end
+
+    # Chunk pairs that line up row for row. Two series from the same frame share
+    # their chunking; anything else is consolidated first, because equal chunk
+    # *counts* do not mean equal boundaries.
+    private def aligned_with(other : Series) : Array(Tuple(Arrow::ArrayBase, Arrow::ArrayBase))
+      aligned = @chunks.size == other.chunks.size &&
+                @chunks.zip(other.chunks).all? { |(left, right)| left.len == right.len }
+      return [{to_arrow, other.to_arrow}] unless aligned
+
+      @chunks.zip(other.chunks).map { |(left, right)| {left, right} }
+    end
+
+    private def one_column_schema : Arrow::Schema
+      Arrow::Schema.new([Arrow::Field.new(LEFT_COLUMN, @dtype, true)])
+    end
+
+    private def left_column : Col
+      Prism.col(LEFT_COLUMN)
+    end
+
+    # `length` rows starting at `offset`, cut out of the chunk boundaries without
+    # consolidating: each touched chunk contributes a slice.
+    private def slice_rows(offset : Int64, length : Int64) : Series
+      chunks = [] of Arrow::ArrayBase
+      position = 0_i64
+      remaining = length
+
+      @chunks.each do |chunk|
+        break if remaining <= 0
+
+        width = chunk.len.to_i64
+        next_position = position + width
+        if next_position <= offset
+          position = next_position
+          next
+        end
+
+        start = Math.max(offset - position, 0_i64)
+        take = Math.min(width - start, remaining)
+        if take > 0
+          chunks << chunk.slice(start.to_i32, take.to_i32)
+          remaining -= take
+        end
+        position = next_position
+      end
+
+      # An empty window still answers with one empty chunk when there is a chunk
+      # to take it from, so `to_arrow` (which needs a chunk) keeps working.
+      chunks << @chunks.first.slice(0, 0) if chunks.empty? && !@chunks.empty?
+
+      Series.new(@name, chunks, @dtype)
     end
 
     private def locate(index : Int) : Tuple(Arrow::ArrayBase, Int32)

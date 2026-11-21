@@ -273,16 +273,20 @@ describe Prism::Series do
       mask.to_a.should eq([false, false, true, true])
     end
 
-    it "rejects a series comparison with a different dtype or length" do
+    it "unifies the dtypes of two series" do
       other = Prism::Series.new(
         "x", [Arrow::Int64Array.from_values([1_i64, 2_i64, 3_i64, 4_i64])], Arrow::DataType.int64
       )
 
-      expect_raises(Prism::DtypeError, /price/) { numeric_series > other }
+      # Float64 against Int64 widens both sides, as `col("a") > col("b")` does.
+      (numeric_series > other).to_a.should eq([true, true, nil, true])
+    end
 
+    it "rejects a series comparison with a different length" do
       shorter = Prism::Series.new(
         "x", [Arrow::Int64Array.from_values([1_i64])], Arrow::DataType.int64
       )
+
       expect_raises(ArgumentError) { chunked_series > shorter }
     end
 

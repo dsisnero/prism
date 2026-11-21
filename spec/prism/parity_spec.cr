@@ -165,10 +165,11 @@ describe "Series element-wise verbs" do
       .should eq([true, true, true, true, nil])
   end
 
-  it "rejects comparing different dtypes" do
+  it "unifies dtypes for a comparison, like the expression does" do
     other = SpecFrames.sales["qty"]
 
-    expect_raises(Prism::DtypeError, /dtype/) { price_series == other }
+    # Float64 against Int64 widens both sides; no row matches.
+    (price_series == other).to_a.should eq([false, false, false, false, nil])
   end
 
   it "rejects comparing different lengths" do

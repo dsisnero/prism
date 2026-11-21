@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-05.*
 
 **Start here:** `git status` (must be clean), then `make lint`, `make docs-lint`
-and `make test` (737 examples, ~30 s warm). The table below is the only place
+and `make test` (762 examples, ~30 s warm). The table below is the only place
 that tracks status; do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -56,9 +56,10 @@ boundary started a new window, so `shift(1)` on `[1,2,3,4]` in two chunks came o
 a computed operand twice, which corrupted any stateful operand inside a
 comparison, and a windowed predicate was being pushed into the Parquet reader —
 then the Phase 42 `rank` fix, the last node of that shape, the Phase 43
-grouped-window fix, and the Phase 44 `group_by` nullability work that a DeepWiki
-pass over `polars-plan`'s `AggExpr::field` settled. Phases 0–44 are closed apart
-from the cosmetic local folder rename.
+grouped-window fix, the Phase 44 `group_by` nullability work that a DeepWiki pass
+over `polars-plan`'s `AggExpr::field` settled, and the Phase 45 `Series` verbs,
+which route through the expression layer. Phases 0–45 are closed apart from the
+cosmetic local folder rename.
 
 **Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
 `ca106f2`: reconciliation batch 43 for `arrow-arith`'s `numeric.rs` plus the new
@@ -89,8 +90,8 @@ what the suite below was run against.
      their reproducers so a `shards update` can re-prove each fix. The CSV reader
      (`arrow-cr.done.4`) is now level with the stdlib lexer plus the same four
      builders on the 1e6x4 all-Utf8 probe (201-227 ms against 201-258 ms).
-   - **`CastOptions::Overflowing`** (§17): the third cast mode (wrapping) is the
-     only one Polars has that Prism does not.
+   - Nothing else is queued: `CastOptions::Overflowing` moved to §17 as
+     upstream-blocked (Phase 45, `shard_issues/arrow-cr.6.md`).
 2. **Upstream, in this order** (each is a report or a bumped dependency, not a
    Prism phase). `ca106f2` closed the string-case/trim and statistics parts of this
    list, `59381cd` closed the decimal-rank report and `fab3c36` closed the CSV
@@ -121,10 +122,10 @@ what the suite below was run against.
    `DataFrame#rows`), and the new expression nodes under a *chunked* frame (every
    kernel wrapper was exercised on a single batch. Phases 39–41 worked that
    surface: a fill in a predicate, a window in a predicate, a window predicate in
-   a scan, all three non-element-wise nodes against a chunked frame, and a window
-   inside `group_by`. What is left unprobed is `Series` verbs — no arithmetic,
-   `sort`, `head`/`tail`, a feature gap rather than a failing case — and the typed
-   frames (`define_schema` round-trips, `S::Row` against `DataFrame#rows`)).
+   a scan, all three non-element-wise nodes against a chunked frame, a window
+   inside `group_by`, and the `Series` verbs (Phase 45). What is left unprobed is
+   the typed frames: `define_schema` round-trips and `S::Row` against
+   `DataFrame#rows`).
 4. **`0.2.1` waits for a phase.** `0.2.0` is tagged; everything since is Phases
    26–42, one of which (`is_in`) came from a downstream report. The tag goes on
    when a consumer needs it, not on a schedule.
@@ -137,10 +138,10 @@ hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
 **Gates:** `make lint`, `make docs-lint` and `make test` green. The suite is
-**737 examples** (~30 s warm).
-`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**738**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**741**, ~1 min); with both
-set the suite is **742**. Run both before a release.
+**762 examples** (~30 s warm).
+`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**763**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**766**, ~1 min); with both
+set the suite is **767**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -159,8 +160,8 @@ the view/run-end/`Decimal256` values, `7be16ff` the kernel expressions, `8fffb0e
 string case/trim plus `std`/`var`, `0b63ca6` the `arrow-cr` `fab3c36` bump, and
 `4d945d5` `fill_null(strategy:)` (Phase 39), then `4606ef3` the Phase 40 window
 fix, `02ec24b` the Phase 41 probe fixes, `613e306` the Phase 42 rank fix,
-`4c4e7dd` the Phase 43 grouped-window fix and `8490857` the
-Phase 44 nullability work, which are the newest.
+`4c4e7dd` the Phase 43 grouped-window fix, `8490857` the
+Phase 44 nullability work and the Phase 45 Series verbs, which are the newest.
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -220,6 +221,7 @@ so a new feature starts from a clean tree.
 | 42 | `rank` ranks the column, not the chunk | **done** |
 | 43 | A window inside a group aggregate means the group | **done** |
 | 44 | `group_by` output fields claim what a group guarantees | **done** |
+| 45 | `Series` arithmetic, `sort`, `head`/`tail`, all through the expression layer | **done** |
 
 ---
 
@@ -3202,6 +3204,79 @@ rule. Suite: 737 examples (742 with the compile and example specs).
   assertion had to be rewritten before the code changed; an assertion of the *old*
   behaviour is the cheapest way to prove the new one is deliberate.
 
+### Phase 45 — Series verbs go through the expression layer (done)
+
+Two things from the queued list, and one the probe found on the way:
+
+- **`CastOptions::Overflowing` cannot be ported.** A DeepWiki pass over
+  `arrow-cast` and Polars settled it: `arrow-rs`'s `CastOptions` has `safe` and
+  temporal `format_options` only — there is no C++-style `allow_int_overflow` —
+  while Polars' `Overflowing` sets the compute kernel's `wrapped` flag
+  (`300` to `Int8` is `44`, `128` is `-128`, `-1` to `UInt8` is `255`). A local
+  implementation would be a per-row Crystal loop over every integer width, which
+  is the one thing the expression layer exists to avoid, so the item is filed as
+  [`shard_issues/arrow-cr.6.md`](../shard_issues/arrow-cr.6.md) and §17 records it
+  as upstream-blocked.
+- **`Series` had no arithmetic, `sort`, `head` or `tail`** — the plan had called
+  this "a feature gap rather than a failing case", and it was: `series + 1` did
+  not compile.
+- **`Series` comparisons restated the coercion rule, and disagreed with it.**
+  `compare` demanded identical dtypes, so `df["i"] > df["f"]` raised while
+  `col("i") > col("f")` unified to `Float64`. The same hand-rolled path also
+  coerced literals by hand (`literal_array` + `Coerce.with_literal`).
+
+```text
+series + 1_i64          -> undefined method '+' for Prism::Series
+df["i"] > df["f"]       -> Prism::DtypeError: cannot compare dtype Int64 with Float64
+col("i") > col("f")     -> works, Float64
+```
+
+Red state: a new spec file that did not compile, then 24 examples.
+
+- [x] `Series#+ - * / %` (against a series or a `Number`) and unary -, each
+      building the same `Binary`/`Neg` node `Expr` builds over a temporary frame
+      and reading the result column back. One coercion rule, one dtype rule, one
+      kernel, one error — `df["a"] / df["b"]` cannot drift from
+      `col("a") / col("b")`
+- [x] comparisons take the same path, so they unify dtypes (`Int64` with
+      `Float64` widens) and keep raising for a string column against a number.
+      `comparable_chunks`, `literal_array` and the private coercion copy are gone
+- [x] two series are consolidated before combining when their chunking differs —
+      equal chunk *counts* do not mean equal boundaries, which the old
+      `comparable_chunks` assumed
+- [x] `Series#sort(order:, nulls:)` sorts the whole column into one chunk with
+      `DataFrame#sort_by`'s defaults (ascending, nulls last); `#head`/`#tail`
+      return views into the existing chunks, `self` when the count covers the
+      series, and raise for a negative count, exactly as `DataFrame#head` does
+- [x] a `DtypeError` from the expression layer is re-raised with the series name
+      in front, so a Series verb still names the column (the expression's own
+      message names dtypes, not columns)
+
+**Acceptance:** `spec/prism/series_ops_spec.cr` — arithmetic (scalar and series,
+dtype unification, all five operators, negation, null propagation, division by
+zero, a string column, unequal lengths, differing chunkings, an empty series),
+comparisons (unification, the string error, a string literal), `sort` (ascending,
+descending, nulls first, strings, nothing to order) and `head`/`tail` (across
+chunks, `self` when covered, zero, negative). Suite: 762 examples (767 with the
+compile and example specs).
+
+**Notes carried forward:**
+
+- **A missing dependency feature is a report, not a workaround.** The wrap flag
+  exists in C++ and Polars and not in `arrow-rs`; hand-rolling it would have put
+  a per-value Crystal loop under four cast surfaces and still needed the
+  per-width truncation rules. `shard_issues/arrow-cr.6.md` carries the reproducer,
+  both upstream behaviours and the two shapes a fix could take, so the phase that
+  adds `overflowing: true` starts from a request rather than a redesign.
+- **A duplicated rule drifts quietly.** `Series#compare` looked right and was
+  strictly *better* than the expression in one way (it named the column) and worse
+  in another (it refused a widening it could have done). Routing it through the
+  expression and prefixing the error keeps both properties.
+- **The mirror spec is the red state, again.** Two specs asserted the strict
+  comparison (`/price/` on a dtype error, `/dtype/` in the parity file); both had
+  to change before the code did, which is what makes "unify instead of refuse" a
+  decision rather than an accident.
+
 ## 13. Testing strategy
 
 - Spec layout mirrors `src/prism/`. See
@@ -3896,6 +3971,7 @@ forgotten; if an item becomes urgent, it moves up rather than disappearing.
 | Polars' `extra_columns='ignore'` / `missing_columns='insert'` for `read_csv(schema:)` | both silently accept a schema that does not match the file (ignore a column, or invent one full of nulls). Prism raises instead; a caller who wants either behaviour has not appeared | when a caller hits it |
 | Integer division by zero raises instead of yielding null | Polars' `floordiv`/`mod` return null; `arrow-cr`'s checked kernels raise `Arrow::ArrowError: Divide by zero error`, and `Binary#nullable?` relies on that to claim a non-null operand pair gives a non-null result. Aligning would mean an upstream kernel change (or a Prism-level null-on-zero), not a local patch | if a caller wants Polars' null, or if `arrow-cr` changes it |
 | ~~`group_by` key and aggregate fields stay nullable even when the operand cannot be null~~ | done in Phase 44: a key takes its expression's flag (`false` under `null_keys: :drop`) and an aggregate its operand's, with count-like aggregates non-null and `std`/`var` still nullable; `Agg#nullable?` stays conservative because a whole-column aggregate over a zero-row frame is null | done |
+| `cast(overflowing: true)` (Polars' `CastOptions::Overflowing`, the wrapping cast) | `arrow-cast` has no wrapping mode — `CastOptions` carries `safe` only, where C++ has `allow_int_overflow` and Polars sets the kernel's `wrapped` flag. Filed as `shard_issues/arrow-cr.6.md` (open) with the reproducer and two possible shapes; hand-rolling it would mean a per-row Crystal loop over every integer width | when `arrow-cr` exposes a wrap option or a bitcast |
 | `fill_null(strategy: :forward, limit: n)` | `arrow-cr`'s kernels take no limit (the Arrow C++ contract), so a bounded fill has no kernel to call; Polars' `forward_fill(limit=)` is the gap | when a caller needs bounded fills, with the kernel parameter |
 | `fill_null` strategies `min`/`max`/`mean` | they fill every null with a column aggregate, which is `fill_null(agg)` once a frame-wide aggregate exists; `zero`/`one` are already `fill_null(0)`/`fill_null(1)` | when a caller hits it |
 | Strategy fills on dictionary/nested/run-end columns | `arrow-cr` registers no `fill_null_*` kernel for them, so `FillNullStrategy.supported?` skips the column (frame-wide) or raises (`Series`/`Expr`); a categorical column with a gap stays null | when the upstream kernel registers them |
