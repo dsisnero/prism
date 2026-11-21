@@ -35,6 +35,8 @@ module Prism
       end
     end
 
+    # The inverse of `.conjuncts`: `a & b & c`, or `nil` when there is nothing
+    # left to filter on.
     def self.combine(exprs : Array(Expr)) : Expr?
       current : Expr? = nil
       exprs.each do |expr|

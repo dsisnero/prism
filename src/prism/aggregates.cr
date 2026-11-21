@@ -19,6 +19,9 @@ module Prism
       Arrow.cast(built, target)
     end
 
+    # Widens a decoded value to the literal widths `Prism.lit` uses
+    # (`Int64`/`UInt64`/`Float64`), so an aggregate builds the same array a
+    # literal would.
     def normalize(value : Value) : LiteralValue
       case value
       when Int8, Int16, Int32, Int64      then value.to_i64

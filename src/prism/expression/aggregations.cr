@@ -126,10 +126,13 @@ module Prism
       Agg.new(AggFn::Mean, self)
     end
 
+    # Smallest value within each group: IEEE total order for floats, so `-0.0`
+    # sorts below `0.0` and NaN is never the minimum; `bool_and` for booleans.
     def min : Expr
       Agg.new(AggFn::Min, self)
     end
 
+    # Largest value within each group, by the same rules as `#min`.
     def max : Expr
       Agg.new(AggFn::Max, self)
     end
@@ -149,22 +152,29 @@ module Prism
       Agg.new(AggFn::NUnique, self)
     end
 
+    # First value of each group in frame order, null included.
     def first : Expr
       Agg.new(AggFn::First, self)
     end
 
+    # Last value of each group in frame order, null included.
     def last : Expr
       Agg.new(AggFn::Last, self)
     end
 
+    # Sample standard deviation within each group (`Arrow.stddev`, ddof 1), nil
+    # when a group has too few non-null values; the group field stays nullable
+    # for exactly that reason.
     def std : Expr
       Agg.new(AggFn::Std, self)
     end
 
+    # Sample variance within each group, with `#std`'s nil rule.
     def variance : Expr
       Agg.new(AggFn::Variance, self)
     end
 
+    # Middle value within each group, by sort then index.
     def median : Expr
       Agg.new(AggFn::Median, self)
     end

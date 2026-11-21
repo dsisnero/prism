@@ -17,10 +17,13 @@ module Prism
   end
 
   abstract class Expr
+    # This expression as an ascending sort key; `nulls: :first` puts nulls at
+    # the top, which is Polars' `nulls_last=False`.
     def asc(nulls : Symbol = :last) : SortKey
       SortKey.new(self, false, nulls == :first)
     end
 
+    # This expression as a descending sort key, with the same null rule.
     def desc(nulls : Symbol = :last) : SortKey
       SortKey.new(self, true, nulls == :first)
     end

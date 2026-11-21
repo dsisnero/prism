@@ -11,6 +11,8 @@ module Prism
   module Kernels
     extend self
 
+    # Narrows the array-or-scalar union, then calls the kernel. Never
+    # broadcasts a scalar here: Arrow does that inside the kernel.
     def apply_op(op : BinaryOp, left : Datum, right : Datum) : Arrow::ArrayBase
       case left_value = left
       when Arrow::ArrayBase

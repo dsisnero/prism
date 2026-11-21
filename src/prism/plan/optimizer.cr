@@ -13,6 +13,8 @@ module Prism
   module Optimizer
     extend self
 
+    # Runs the passes in order and returns the rewritten plan. Pure: the input
+    # tree is never mutated, so `explain(optimized: false)` still describes it.
     def optimize(plan : Plan::Node) : Plan::Node
       node = fold_constants(plan)
       node = push_predicates(node)

@@ -3,20 +3,32 @@ module Prism
   #
   # Nothing is read until `#collect`. `#explain` shows what the optimizer did, so
   # pushdown is observable rather than assumed.
+  #
+  # Each verb here is the eager verb of the same name, deferred: the semantics
+  # (null handling, dtype rules, what raises) live on `Prism::DataFrame`, and a
+  # table in `spec/prism/parity_spec.cr` calls both spellings to prove they
+  # cannot drift. The differences are the ones deferral forces: `schema` comes
+  # from the plan rather than from data, and a verb that would fail on a missing
+  # column fails when the plan is built.
   class LazyFrame
     getter plan : Plan::Node
 
     def initialize(@plan : Plan::Node)
     end
 
+    # The schema the plan promises, computed without reading a row. A verb that
+    # changes the schema changes this immediately.
     def schema : Arrow::Schema
       @plan.schema
     end
 
+    # Column names in the plan's schema order.
     def columns : Array(String)
       schema.fields.map(&.name)
     end
 
+    # Keeps rows where `expr` is true; a null predicate drops its row, like the
+    # eager `DataFrame#filter`.
     def filter(expr : Expr) : LazyFrame
       LazyFrame.new(Plan::Filter.new(@plan, expr))
     end
@@ -35,6 +47,9 @@ module Prism
       remove(yield)
     end
 
+    # Projects columns by name, or computed expressions with aliases. A computed
+    # expression needs an alias, and duplicate output names raise here rather
+    # than at `collect`.
     def select(*names : String | Symbol) : LazyFrame
       self.select(names.map { |name| Prism.col(name) })
     end
@@ -62,6 +77,8 @@ module Prism
       end
     end
 
+    # Adds or replaces one column; `Plan::WithColumn` carries the expression so
+    # projection pruning can drop it when nothing reads it.
     def with_column(name : String | Symbol, expr : Expr) : LazyFrame
       LazyFrame.new(Plan::WithColumn.new(@plan, name.to_s, expr))
     end

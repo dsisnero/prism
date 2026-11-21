@@ -28,24 +28,30 @@ module Prism
       @batches.sum(&.num_rows.to_i64)
     end
 
+    # Number of columns, from the schema (never from the data).
     def column_count : Int32
       @schema.fields.len
     end
 
+    # `{rows:, columns:}`, the shape every frame reports.
     def shape : NamedTuple(rows: Int64, columns: Int32)
       {rows: row_count, columns: column_count}
     end
 
+    # Column names in schema order.
     def column_names : Array(String)
       @schema.fields.map(&.name)
     end
 
+    # Column name to Arrow dtype, for a plan built at run time.
     def dtypes : Hash(String, Arrow::DataType)
       @schema.fields.each_with_object({} of String => Arrow::DataType) do |field, memo|
         memo[field.name] = field.data_type
       end
     end
 
+    # Whether the frame holds no rows. A frame can be empty and still carry a
+    # schema (a filtered-to-nothing result), so `schema` is never empty-handed.
     def empty? : Bool
       row_count == 0
     end

@@ -51,10 +51,13 @@ module Prism
       @chunks.sum(&.count.to_i64)
     end
 
+    # Null rows across all chunks, counted from validity buffers only.
     def null_count : Int64
       @chunks.sum(&.null_count.to_i64)
     end
 
+    # Whether the column holds no rows, including the zero-chunk series a
+    # filtered-to-nothing frame yields.
     def empty? : Bool
       size == 0
     end

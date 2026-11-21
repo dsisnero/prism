@@ -262,6 +262,7 @@ module Prism
       Prism.write_csv(path, self, **options)
     end
 
+    # Writes to an IO without touching the filesystem. See `Prism.write_csv`.
     def write_csv(io : IO, **options) : Nil
       Prism.write_csv(io, self, **options)
     end

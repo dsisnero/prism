@@ -59,6 +59,7 @@ module Prism
       Prism.write_ipc(path, self, **options)
     end
 
+    # Writes to an IO without touching the filesystem. See `Prism.write_ipc`.
     def write_ipc(io : IO, **options) : Nil
       Prism.write_ipc(io, self, **options)
     end
