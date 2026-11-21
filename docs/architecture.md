@@ -86,7 +86,10 @@ Kernels belong to Arrow; this library's job is to not add copies.
   length only; `head(n)` and `tail(n)` return `self` when `n` covers the frame.
 - `select` / projection — `RecordBatch#project` reuses the columns.
 - `Series#size`, `#count`, `#null_count` — summed from chunk headers.
-- `Series#sum`, `#mean`, `#min`, `#max` — per-chunk kernel, folded scalars.
+- `Series#sum`, `#mean`, `#min`, `#max` — per-chunk kernel, folded scalars. The
+  sum fold uses Crystal's wrapping `&+` for integers, because `Arrow.sum` wraps:
+  a checked `+` made a two-chunk `Int16` column raise `OverflowError` where the
+  same column in one chunk returned the wrapped total.
 - `Series#each_chunk`, `DataFrame#each_batch` — streaming access to what exists.
 
 `Series` holds `Array(Arrow::ArrayBase)` rather than a chunked-array type because

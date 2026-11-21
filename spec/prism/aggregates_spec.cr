@@ -9,6 +9,15 @@ private def floats(*values : Float64?) : Arrow::ArrayBase
   Arrow::PrimitiveArray(Float64).from_nullable(values.to_a).as(Arrow::ArrayBase)
 end
 
+# One series per chunk array, so a fold over several chunks can be built by hand.
+private def chunked_series(chunks : Array(Array(T))) : Prism::Series forall T
+  arrays = chunks.map do |chunk|
+    Arrow::PrimitiveArray(T).from_values(chunk).as(Arrow::ArrayBase)
+  end
+  dtype = arrays.first.data_type
+  Prism::Series.new("v", arrays, dtype)
+end
+
 private def close(actual : Float64?, expected : Float64, tolerance : Float64 = 1e-12) : Nil
   actual.should_not be_nil
   (actual.not_nil! - expected).abs.should be <= tolerance
@@ -105,6 +114,79 @@ describe Prism::Aggregates do
   describe ".mean" do
     it "stays sum/count, which is faster than the kernel" do
       Prism.from_columns({v: floats(1.0, 2.0, nil, 3.0)})["v"].mean.should eq(2.0)
+    end
+  end
+
+  # `Arrow.sum` wraps on integer overflow, and `GroupedAgg` folds with `&+` to
+  # match. The per-chunk fold over a multi-chunk series used Crystal's checked
+  # `+`, so the same column summed to a wrapped number in one chunk and raised
+  # `OverflowError` in two: chunking changed the answer.
+  describe "the per-chunk sum fold" do
+    it "wraps like Arrow instead of raising, whatever the chunking" do
+      # Each chunk sums to 30_000 (which fits Int16); their total, 60_000, does not.
+      chunks = [
+        [15_000_i16, 15_000_i16],
+        [15_000_i16, 15_000_i16],
+      ]
+      split = [
+        [15_000_i16],
+        [15_000_i16, 15_000_i16],
+        [15_000_i16],
+      ]
+      single = chunked_series([chunks.flatten.as(Array(Int16))])
+
+      Arrow.sum(Arrow::PrimitiveArray(Int16).from_values(chunks.flatten))
+        .should eq(-5_536_i16)
+      single.sum.should eq(-5_536_i16)
+
+      chunked_series(chunks).sum.should eq(single.sum)
+      chunked_series(split).sum.should eq(single.sum)
+      # `mean` is sum/count, so it follows the same wrapped total.
+      chunked_series(split).mean.should eq(single.mean)
+    end
+
+    it "wraps through an Int8 fold too" do
+      values = Array(Int8).new(8, 100_i8)
+      single = chunked_series([values])
+      pieces = chunked_series(
+        [Array(Int8).new(2, 100_i8), Array(Int8).new(3, 100_i8), Array(Int8).new(3, 100_i8)],
+      )
+
+      # 800 mod 256, as `Arrow.sum` wraps it.
+      single.sum.should eq(32_i8)
+      pieces.sum.should eq(32_i8)
+      pieces.sum.should eq(single.sum)
+    end
+
+    it "agrees with the single-chunk sum for every narrow dtype, seeded" do
+      rng = Random.new(46)
+      builders = {
+        "int8"   => ->(values : Array(Int64)) { Arrow::PrimitiveArray(Int8).from_values(values.map(&.to_i8!)) },
+        "int16"  => ->(values : Array(Int64)) { Arrow::PrimitiveArray(Int16).from_values(values.map(&.to_i16!)) },
+        "uint8"  => ->(values : Array(Int64)) { Arrow::PrimitiveArray(UInt8).from_values(values.map(&.to_u8!)) },
+        "uint16" => ->(values : Array(Int64)) { Arrow::PrimitiveArray(UInt16).from_values(values.map(&.to_u16!)) },
+      }
+      splits = [[6], [1, 5], [2, 2, 2], [3, 1, 1, 1], [1, 1, 1, 1, 1, 1]]
+
+      builders.each do |label, build|
+        values = Array(Int64).new(6) { rng.rand(-30_000..30_000).to_i64 }
+        single = Prism.from_columns({v: build.call(values).as(Arrow::ArrayBase)})["v"].sum
+
+        splits.each do |cuts|
+          slices = [] of Array(Int64)
+          offset = 0
+          cuts.each do |cut|
+            slices << values[offset, cut]
+            offset += cut
+          end
+
+          chopped = Prism.from_batches(
+            slices.map { |slice| Arrow::RecordBatch.from_columns({v: build.call(slice)}) },
+          )
+
+          chopped["v"].sum.should eq(single), "#{label} sum over #{cuts} chunks"
+        end
+      end
     end
   end
 end

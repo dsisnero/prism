@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-11-05.*
 
 **Start here:** `git status` (must be clean), then `make lint`, `make docs-lint`
-and `make test` (762 examples, ~30 s warm). The table below is the only place
+and `make test` (765 examples, ~30 s warm). The table below is the only place
 that tracks status; do not re-derive it from `git log`.
 
 **State:** `0.2.0` is released on `2026-11-03` — tagged `v0.2.0` and pushed to
@@ -57,8 +57,9 @@ a computed operand twice, which corrupted any stateful operand inside a
 comparison, and a windowed predicate was being pushed into the Parquet reader —
 then the Phase 42 `rank` fix, the last node of that shape, the Phase 43
 grouped-window fix, the Phase 44 `group_by` nullability work that a DeepWiki pass
-over `polars-plan`'s `AggExpr::field` settled, and the Phase 45 `Series` verbs,
-which route through the expression layer. Phases 0–45 are closed apart from the
+over `polars-plan`'s `AggExpr::field` settled, the Phase 45 `Series` verbs, which
+route through the expression layer, and the Phase 46 fold fix that a research pass
+over Crystal's own overflow rules found. Phases 0–46 are closed apart from the
 cosmetic local folder rename.
 
 **Dependencies verified against:** `arrow-cr` `fab3c36` (bumped 2026-11-06 from
@@ -138,10 +139,10 @@ hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
 **Gates:** `make lint`, `make docs-lint` and `make test` green. The suite is
-**762 examples** (~30 s warm).
-`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**763**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**766**, ~1 min); with both
-set the suite is **767**. Run both before a release.
+**765 examples** (~30 s warm).
+`PRISM_COMPILE_SPECS=1` adds the compile-failure spec (**766**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**769**, ~1 min); with both
+set the suite is **770**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -161,8 +162,8 @@ string case/trim plus `std`/`var`, `0b63ca6` the `arrow-cr` `fab3c36` bump, and
 `4d945d5` `fill_null(strategy:)` (Phase 39), then `4606ef3` the Phase 40 window
 fix, `02ec24b` the Phase 41 probe fixes, `613e306` the Phase 42 rank fix,
 `4c4e7dd` the Phase 43 grouped-window fix, `8490857` the
-Phase 44 nullability work and `4adaa0e` the Phase 45 Series verbs, which are the
-newest.
+Phase 44 nullability work, `4adaa0e` the Phase 45 Series verbs and the Phase 46
+fold fix, which are the newest.
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -223,6 +224,7 @@ so a new feature starts from a clean tree.
 | 43 | A window inside a group aggregate means the group | **done** |
 | 44 | `group_by` output fields claim what a group guarantees | **done** |
 | 45 | `Series` arithmetic, `sort`, `head`/`tail`, all through the expression layer | **done** |
+| 46 | Integer sums wrap in the per-chunk fold, so chunking cannot change the total | **done** |
 
 ---
 
@@ -3278,6 +3280,70 @@ compile and example specs).
   to change before the code did, which is what makes "unify instead of refuse" a
   decision rather than an accident.
 
+### Phase 46 — integer sums wrap in the fold too (done)
+
+A research pass rather than a feature: "how does Crystal handle overflow and
+casting" (DeepWiki over `crystal-lang/crystal`, then confirmed against the pinned
+1.22.3 at `/opt/homebrew/Cellar/crystal/1.22.3/share/crystal`). The answer was
+useful on its own — checked `+ - *` raise `OverflowError`, `&+ &- &* &**` wrap,
+`to_i8` raises while `to_i8!` wraps to exactly Polars' `Overflowing` values
+(`300` → `44`, `128` → `-128`, `(-1).to_u8!` → `255`), float→int truncates toward
+zero and raises when out of range — and it pointed straight at a chunk-dependence
+bug Prism had shipped since the first sums:
+
+```text
+Int16 [15_000, 15_000, 15_000, 15_000]
+  one chunk   -> -5_536      (Arrow.sum wraps)
+  two chunks  -> OverflowError: Arithmetic overflow
+```
+
+`Series#reduce_primitive` folded the per-chunk `Arrow.sum` results with Crystal's
+**checked** `+`, so a total that `Arrow.sum` wraps raised instead whenever the
+column arrived in more than one chunk. `Prism::GroupedAgg` already folds with
+`&+` and its doc says so; the multi-chunk fold was the one place that disagreed.
+Red state: 2 of the 3 new examples failed with `OverflowError`.
+
+- [x] the sum arm of the fold calls a `fold_sum` helper that uses `&+` for
+      `Int::Primitive` and plain `+` for floats, via a macro branch — `Float16`
+      has no `&+`, and a generic `&+` would not compile for it
+- [x] `Series#sum`'s doc states the wrap and why it is the chunk-independence
+      guarantee, not an accident
+- [x] `mean` follows: it is `sum / count`, so a wrapped total is divided as-is.
+      That is documented behaviour for `sum`, and inherited here rather than
+      silently "fixed"; the divergence from Polars (which widens before
+      averaging) is now §17
+- [x] the Arrow-wrap claim is pinned against `Arrow.sum` itself for `Int8`,
+      `Int16`, `UInt8` and `UInt16` over five chunk splits each, seeded
+
+**Acceptance:** `spec/prism/aggregates_spec.cr` gains "the per-chunk sum fold" —
+the `Int16` case against `Arrow.sum`, the `Int8` case (`800 mod 256`), and the
+seeded single-chunk-equals-any-split comparison over four narrow dtypes. Suite:
+765 examples (770 with the compile and example specs).
+
+**Also corrected:** `shard_issues/arrow-cr.6.md` said a Prism-side wrapping cast
+"would still have to re-derive the per-width truncation" — Crystal's `to_i8!`
+gives it for free, and the pinned values match Polars exactly. The report now
+states the three real objections (a per-row Crystal loop across four surfaces,
+float sources must not wrap because Polars does not wrap them, and decimal casts
+are `Int128`/`I256` storage rather than `Int::Primitive`).
+
+**Notes carried forward:**
+
+- **Research the language, not just the library.** Every other phase asked about
+  Polars or Arrow; the overflow question was about Crystal, and it found a bug
+  that no Polars comparison would have: Prism's own hand-written fold, not a
+  kernel, was the thing that diverged.
+- **`&+` versus `+` is a semantic decision, not a micro-optimisation.** Where the
+  rest of the library wraps (Arrow kernels, `GroupedAgg`), a checked operator
+  makes the answer depend on chunking. Any future fold over integer partials has
+  to pick the same one.
+- **`Float16` has no `&+`.** The generic helper needs a macro branch on
+  `Int::Primitive`; a runtime `is_a?(Float)` would not type-check against the
+  concrete instantiation.
+- **A documented consequence is still worth a §17 row.** `mean` on a narrow
+  integer column can come out negative because its sum wrapped; Polars widens
+  first. Recording it keeps the next reader from "fixing" `sum` at the same time.
+
 ## 13. Testing strategy
 
 - Spec layout mirrors `src/prism/`. See
@@ -3972,6 +4038,7 @@ forgotten; if an item becomes urgent, it moves up rather than disappearing.
 | Polars' `extra_columns='ignore'` / `missing_columns='insert'` for `read_csv(schema:)` | both silently accept a schema that does not match the file (ignore a column, or invent one full of nulls). Prism raises instead; a caller who wants either behaviour has not appeared | when a caller hits it |
 | Integer division by zero raises instead of yielding null | Polars' `floordiv`/`mod` return null; `arrow-cr`'s checked kernels raise `Arrow::ArrowError: Divide by zero error`, and `Binary#nullable?` relies on that to claim a non-null operand pair gives a non-null result. Aligning would mean an upstream kernel change (or a Prism-level null-on-zero), not a local patch | if a caller wants Polars' null, or if `arrow-cr` changes it |
 | ~~`group_by` key and aggregate fields stay nullable even when the operand cannot be null~~ | done in Phase 44: a key takes its expression's flag (`false` under `null_keys: :drop`) and an aggregate its operand's, with count-like aggregates non-null and `std`/`var` still nullable; `Agg#nullable?` stays conservative because a whole-column aggregate over a zero-row frame is null | done |
+| `mean` of a narrow integer column divides its **wrapped** sum | `sum` wraps by design (`Arrow.sum`), so `Int16` data whose total exceeds `Int16::MAX` gives a negative mean even from one chunk. Polars widens before averaging. Fixing means summing in a wider type (or `Float64`) first, which costs the one-pass integer fold | when a caller averages narrow integer columns |
 | `cast(overflowing: true)` (Polars' `CastOptions::Overflowing`, the wrapping cast) | `arrow-cast` has no wrapping mode — `CastOptions` carries `safe` only, where C++ has `allow_int_overflow` and Polars sets the kernel's `wrapped` flag. Filed as `shard_issues/arrow-cr.6.md` (open) with the reproducer and two possible shapes; hand-rolling it would mean a per-row Crystal loop over every integer width | when `arrow-cr` exposes a wrap option or a bitcast |
 | `fill_null(strategy: :forward, limit: n)` | `arrow-cr`'s kernels take no limit (the Arrow C++ contract), so a bounded fill has no kernel to call; Polars' `forward_fill(limit=)` is the gap | when a caller needs bounded fills, with the kernel parameter |
 | `fill_null` strategies `min`/`max`/`mean` | they fill every null with a column aggregate, which is `fill_null(agg)` once a frame-wide aggregate exists; `zero`/`one` are already `fill_null(0)`/`fill_null(1)` | when a caller hits it |

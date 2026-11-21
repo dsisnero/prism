@@ -440,6 +440,12 @@ module Prism
 
     # Sum of the non-null values, reduced chunk-by-chunk.
     #
+    # Integer sums **wrap**, as `Arrow.sum` does (`Int16::MAX + 1` is
+    # `Int16::MIN`), so the answer does not depend on how the column was chunked:
+    # the per-chunk fold uses Crystal's `&+` rather than the checked `+`, which
+    # would have raised `OverflowError` for a total the single-chunk kernel wraps
+    # happily. `Prism::GroupedAgg` folds with `&+` for the same reason.
+    #
     # Raises `Prism::DtypeError` for non-numeric columns.
     def sum : Value
       ensure_numeric!("sum")
@@ -525,7 +531,7 @@ module Prism
 
         result = if current = result
                    case op
-                   in .sum? then current + partial
+                   in .sum? then fold_sum(current, partial)
                    in .min? then Math.min(current, partial)
                    in .max? then Math.max(current, partial)
                    end
@@ -534,6 +540,17 @@ module Prism
                  end
       end
       result
+    end
+
+    # `Arrow.sum` wraps for integers and adds normally for floats, so the fold has
+    # to do the same: a chunked column and the same column in one chunk cannot
+    # disagree about an overflow. Crystal's `&+` is that wrap.
+    private def fold_sum(current : T, partial : T) : T forall T
+      {% if T < Int::Primitive %}
+        current &+ partial
+      {% else %}
+        current + partial
+      {% end %}
     end
 
     private def reduce_boolean(op : Reduce) : Bool?

@@ -56,11 +56,22 @@ frame.cast({"v" => Arrow::DataType.int8}, strict: false)["v"].to_a # => [nil]
 
 The wrap is a property of the cast kernel, and Prism's rule is that Arrow
 semantics live in `arrow-cr` (principle 1) with no per-row Crystal loop in a
-node. A local implementation would have to add a Crystal value loop over the
-column — the one thing the expression layer avoids — and would still have to
-re-derive the per-width truncation for `Int8`…`UInt64`, `Float16`, and the
-decimal storage types. So the item stays queued in the plan's §17 as
-upstream-blocked rather than worked around here.
+node. The value-level part is genuinely easy in Crystal — checked `to_i8` raises
+`OverflowError`, unchecked `to_i8!` wraps, and it wraps to exactly Polars'
+answers (`300` → `44`, `128` → `-128`, `(-1).to_u8!` → `255`, all verified on
+Crystal 1.22.3) — so the objection is not "the arithmetic is hard", it is:
+
+- it would be a Crystal value loop over every row, the one thing the expression
+  layer exists to avoid, multiplied across four cast surfaces;
+- the bang conversions would be **wrong for float sources**: Polars passes
+  non-wrapping options on its float→integer path, so `300.7` must not become
+  `44`; Crystal's `to_i8!` on a float truncates and then wraps (`300.7` → `-16`
+  at the pin), so the loop would have to special-case the source dtype;
+- decimal casts are `Int128`/`I256` storage rather than `Int::Primitive`, so the
+  per-width rule reappears there.
+
+So the item stays in the plan's §17 as upstream-blocked rather than worked around
+here.
 
 ## Requested
 
