@@ -22,13 +22,29 @@ private EXAMPLE_OUTPUT = {
     "predicate rows: 3",
     "projection: [region, qty]",
   ],
+  "interop" => [
+    "columns: reading, label",
+    "Arrow.array dtype: Int64",
+    "stacked rows: 3, nullable: true",
+    "size: 3, non-null: 2, nulls: 1",
+    "doubled: [3.0, nil, 6.0]",
+    "member: [true, nil, false]",
+    "member nulls: [true, false, false]",
+    "csv rows: 3, dtypes: Float64, Utf8",
+    "csv with schema: Float32",
+    "ipc file rows: 3",
+    "ipc stream rows: 3",
+    "parquet filtered rows: 2",
+    "plan rows: 2",
+    "metadata: celsius",
+  ],
 }
 
 if ENV["PRISM_EXAMPLE_SPECS"]?
   describe "examples" do
     it "keeps every example in examples/" do
       Dir.exists?("examples").should be_true
-      Dir.glob("examples/*.cr").size.should be >= 3
+      Dir.glob("examples/*.cr").size.should be >= 4
     end
 
     EXAMPLE_OUTPUT.each do |name, markers|

@@ -228,9 +228,10 @@ values: [\"abc\"]". Prism counts the same difference (`Coerce.cast_exact`), so a
 strict cast behaves identically here, and `strict: false` is the same opt-out as
 Polars' `CastOptions::NonStrict`: the value becomes null and the column is
 declared nullable, because a non-strict cast is exactly the mode that invents
-nulls. Prism's default is strict, so a lossy cast cannot pass silently. `Arrow.cast` is a *safe* cast, so
-without this check a lossy cast silently rewrote data on a nullable column and
-blew up inside `Arrow::RecordBatch` on a non-null one.
+nulls. Prism's default is strict, so a lossy cast cannot pass silently.
+`Arrow.cast` is a *safe* cast, so without this check a lossy cast silently
+rewrote data on a nullable column and blew up inside `Arrow::RecordBatch` on a
+non-null one.
 
 **A column's `nullable` flag is inferred from its expression.** Polars does not
 carry a nullable flag at all — `Field` binds a name to a `DataType` and nulls
@@ -286,11 +287,12 @@ column silently is the kind of convenience that hides a mismatch.
 **Strings are bytes, and `matches` is the regex one.** `str_length` counts bytes
 (`str.len_bytes()`, not `len_chars`), `str_slice` offsets in bytes, and
 `str_contains` is literal while `matches` takes a pattern — Polars' `str.contains`
-is regex by default, so a ported call needs the split made explicit. `weekday` is
-1 = Monday .. 7 = Sunday, `week` is ISO. The string *transforms* are `str_to_uppercase`, `str_to_lowercase`, `str_trim`,
-`str_trim_start` and `str_trim_end`, backed by the UTF-8 kernels (Unicode-aware,
-like Polars' default). `replace`, `split`, `find` and `count_matches` are still
-missing upstream, and there is no Prism hand-rolled version of them.
+is regex by default, so a ported call needs the split made explicit. `weekday`
+is 1 = Monday .. 7 = Sunday, `week` is ISO. The string *transforms* are
+`str_to_uppercase`, `str_to_lowercase`, `str_trim`, `str_trim_start` and
+`str_trim_end`, backed by the UTF-8 kernels (Unicode-aware, like Polars'
+default). `replace`, `split`, `find` and `count_matches` are still missing
+upstream, and there is no Prism hand-rolled version of them.
 
 **`n_unique` counts null.** One null value counts as one distinct value, matching
 Polars' `ChunkUnique` (which adds one when `null_count > 0`) and
@@ -305,7 +307,9 @@ null mask as false and Polars' `when/then/otherwise` does the same, so
 Window functions (`over`, cumulative ops), `pivot`/`melt`/`unpivot`, SQL and
 string-expression parsing, index/row labels, multi-threaded execution,
 async/object-store IO, and the SQL-flavoured `select` above. The
-[README](../README.md#status) lists these. Whole-column `rank`, `shift` and
+[README](../README.md#status) lists these;
+[arrow-interop.md](arrow-interop.md) shows the sync CSV/IPC/Parquet recipes
+Prism does wrap. Whole-column `rank`, `shift` and
 `diff` are implemented (Phases 37/40) — they are not `over` windows; a windowed
 form that restarts per group is what is still out of scope.
 

@@ -199,6 +199,12 @@ Each example prints a few stable summary lines (`rows read: 5`, `projection:
 `examples/viewer.cr` needs a terminal, so it is only compiled
 (`crystal build --no-codegen`).
 
+A documentation snippet that matters belongs here rather than in a fence that
+nothing runs: [`examples/interop.cr`](../examples/interop.cr) is the runnable
+form of every recipe in [arrow-interop.md](arrow-interop.md), and a recipe that
+cannot be expressed at Prism's level is linked to the dependency instead of
+copied.
+
 ## Determinism
 
 No randomness without a seed. Group order, sort order with ties, and null

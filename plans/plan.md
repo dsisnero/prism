@@ -26,13 +26,13 @@ implicit.
 (945 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
-**Current focus:** none — Phases 0–65 are closed and nothing is queued. The next
+**Current focus:** none — Phases 0–66 are closed and nothing is queued. The next
 unit of work is a new phase chosen from item 3 (the next probe below).
 
 **State:** `0.2.0` is released — tagged `v0.2.0` on 2026-11-03, re-pointed the
 same day at the commit that carries Phase 26 (`is_in`,
 `read_csv(infer_rows: 0)`) because those closed two gaps a consumer was tracking
-and the tag had not left the machine. Everything since is **Phases 27–65**, on
+and the tag had not left the machine. Everything since is **Phases 27–66**, on
 `main` and unreleased: the oracles and fixes for the sort engine, `concat`,
 unique names, `fill_null`, nullability and casts, the IO round trip and option
 matrix, the expression layer over `arrow-cr`'s kernels, the `Series` verbs and
@@ -41,9 +41,10 @@ statistical aggregates, typed-frame parity, lazy parity (`top_n`,
 rule, `cast(overflowing: true)`, the display work (plain, styled, `bubbles`), the
 error-context matrix, the CSV reader/inference fixes, the `Series` comparison and
 `group_by` key matrices, the `Values` materialization and Arrow round-trip
-matrices, the lazy plan matrix, the expression dtype matrix, and the chunk
-boundary matrix (with the nullability union that makes chunked frames buildable).
-The phase table below is the record; no phase is open.
+matrices, the lazy plan matrix, the expression dtype matrix, the chunk boundary
+matrix (with the nullability union that makes chunked frames buildable), and the
+Arrow/IO guide that ports the dependencies' own examples. The phase table below
+is the record; no phase is open.
 
 **Dependencies verified against:** `arrow-cr` `4cea6a1` (bumped 2026-11-06 by a
 full `shards update` from `fab3c36`: 28 commits of `arrow-ord` comparison/sort
@@ -118,12 +119,12 @@ gitignored, so this line is the record of what the suite below was run against.
    boundaries and the nullability union; the next oracle comes from a fresh probe
    over a surface those matrices do not reach.
 
-4. **`0.2.1` waits for a consumer.** `0.2.0` is tagged; Phases 27–65 are
+4. **`0.2.1` waits for a consumer.** `0.2.0` is tagged; Phases 27–66 are
    unreleased and the changelog's `[Unreleased]` section already describes them
    (`Series` verbs and aggregates, typed-frame and lazy parity,
    `cast(overflowing:)`, `bubbles`, the IO/display/compare fixes, the schema-diff
    message, the `LargeList` read fix, the scan-window composition, the expression
-   dtype matrix and the nullability union). The tag
+   dtype matrix, the nullability union and the Arrow/IO guide). The tag
    goes on when a consumer needs one, not on a schedule; before tagging, run
    `PRISM_COMPILE_SPECS=1 PRISM_EXAMPLE_SPECS=1 make test` and refresh
    [docs/benchmarks.md](../docs/benchmarks.md) if the numbers moved.
@@ -137,8 +138,8 @@ vectorization just removed.
 
 **Gates:** `make lint` + `make test` green, **945 examples**.
 `PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**947**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**949**, ~1 min); with both
-set the suite is **951**. Run both before a release.
+`PRISM_EXAMPLE_SPECS=1` adds the five example specs (**950**, ~1 min); with both
+set the suite is **952**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -151,8 +152,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–65 follow
-them, the last being the chunk boundary matrix (Phase 65).
+round-trip oracle and `2220ccf` the status-block record; phases 33–66 follow
+them, the last being the Arrow/IO guide (Phase 66).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -233,6 +234,7 @@ so a new feature starts from a clean tree.
 | 63 | Lazy plan matrix: eager parity, plan shape, pushdowns; and limit windows that compose on a scan | **done** |
 | 64 | Expression dtype matrix: every node's declared dtype against the one it produces; aggregates and casts refuse what they cannot feed | **done** |
 | 65 | Chunk boundary matrix: one batch and many agree; nullability is a bound, so stacking batches and frames unions it | **done** |
+| 66 | The dependencies' examples, ported: an Arrow/IO guide, a runnable interop example, and the README refreshed | **done** |
 
 ---
 
@@ -4104,8 +4106,8 @@ What it found:
   is refused with the column named.
 - **`fill_null(0)` on a string column declared a refusal and evaluated anyway**,
   because `eval` used a safe cast and turned `0` into `"0"`. `eval` now asks
-  `dtype` for the target, the same way `coalesce` and `if_else` already did, so a
-  fill that is not fillable refuses before any value is coerced.
+  `dtype` for the target, the same way `coalesce` and `if_else` already did, so
+  a fill that is not fillable refuses before any value is coerced.
 - Smaller ones the matrix pinned: a `Null` operand now propagates through `not`,
   a boolean conjunct, a comparison of two `Null` columns and an `if_else`
   condition (an all-null boolean column) instead of raising from the helper; a
@@ -4208,14 +4210,60 @@ nullability refusal, `roundtrip_spec`'s nullability message, `series_spec`'s
 **Notes carried forward:**
 
 - **A schema flag inferred from data is a lower bound.** Anything that combines
-  batches has to union it, never compare it; the zero-row exemption was the first
-  half of this rule and chunk nullability is the second.
-- **Restamping is free.** `RecordBatch.try_new` reuses the arrays, so declaring a
-  stricter batch under a looser schema copies nothing; there is no reason to make
-  callers build a nullable array to say "this column may have nulls".
+  batches has to union it, never compare it; the zero-row exemption was the
+  first half of this rule and chunk nullability is the second.
+- **Restamping is free.** `RecordBatch.try_new` reuses the arrays, so declaring
+  a stricter batch under a looser schema copies nothing; there is no reason to
+  make callers build a nullable array to say "this column may have nulls".
 - **A per-chunk error is a wrong error.** Any message that counts values has to
   count the column, not the slice the kernel happened to see; check kernel-shaped
   output in the chunk matrix, not just values.
+
+### Phase 66 — the dependency recipes, ported (done)
+
+The README described what Prism does, but a reader coming from `arrow-cr` or
+`parquet-cr` lands on those READMEs first, where every example is array- or
+file-level. This phase ported each recipe that has a Prism-level answer and named
+the ones that deliberately stay with the dependency, so nobody has to guess
+which layer owns what.
+
+- **New page** [`docs/arrow-interop.md`](../docs/arrow-interop.md): building
+  columns (`from_values`/`from_nullable`/`new`/`Arrow.array`/builders), what a
+  `Series` answers (`size` vs `count`, `null_count`, `to_a`, `to_arrow`, `[]`/
+  `[]?`), the typed-array cast Arrow's collection methods need, projection and
+  the two different null rules for `take` and `filter`, membership and
+  uniqueness (Arrow's `is_in` is non-null and matches null by default; Prism
+  propagates nulls unless `nulls_equal: true`), CSV inference and an explicit
+  schema, IPC file vs stream and the zero-copy mmap path that stays upstream,
+  Parquet writer/reader options and the lazy plan, `with_row_index` in place of
+  a reader's `row_number` virtual column, display, and field metadata.
+- **A table of what stays in the dependency**: typed column readers, page
+  indexes/bloom/encryption, async object-store reads, explicit row-group
+  fetching, tensors and buffer-level APIs, and the rewrite/CSV-import CLIs —
+  each linked to the pinned source, with the reason it is not Prism's surface.
+- **[`examples/interop.cr`](../examples/interop.cr)** is the runnable form of
+  every snippet: it builds a frame from Arrow arrays, splits a nullable column
+  into chunks (the Phase 65 union), round-trips CSV/IPC/Parquet, shows
+  projection/predicate/limit pushdown and the lazy plan, and prints the markers
+  `spec/examples_spec.cr` asserts. `make examples` and the README examples list
+  include it.
+- **README**: a new *Interoperability and IO* section with the short version of
+  the recipes, a docs-table row for the new page, the example in the list, and
+  the stale "554 specs" line replaced with the suite's real count.
+
+**Acceptance:** `PRISM_EXAMPLE_SPECS=1 crystal spec spec/examples_spec.cr` — 5
+specs, 0 failures; with `PRISM_COMPILE_SPECS=1` as well the suite is **952
+examples**. Every snippet in the new page is either in the example or marked as
+staying upstream.
+
+**Notes carried forward:**
+
+- **Doc snippets are code.** A vendor recipe that cannot be expressed at the
+  Prism level is linked with the reason, never copied and left to rot; one that
+  can is added to `examples/interop.cr` so `PRISM_EXAMPLE_SPECS=1` runs it.
+- **Dependency links go to GitHub.** `lib/` is gitignored, so a relative link
+  into a checkout breaks for every consumer; the new page links the pinned
+  repositories instead.
 
 ## 13. Testing strategy
 

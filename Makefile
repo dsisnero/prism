@@ -33,6 +33,7 @@ test: sidecars
 examples: sidecars
 	$(CRYSTAL) run --no-color examples/quickstart.cr
 	$(CRYSTAL) run --no-color examples/parquet.cr
+	$(CRYSTAL) run --no-color examples/interop.cr
 
 bench: sidecars
 	$(CRYSTAL) run --release bench/main.cr

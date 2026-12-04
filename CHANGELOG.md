@@ -8,6 +8,14 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Added
 
+- `docs/arrow-interop.md` ports the runnable recipes from `arrow-cr`'s Crystal
+  API guide/examples and `parquet-cr`'s examples to Prism's surface: building
+  columns, `Series` accessors, CSV/IPC/Parquet reads and writes with pushdown,
+  `with_row_index` in place of a reader's `row_number`, display and field
+  metadata — plus a table of the low-level recipes that deliberately stay with
+  the dependencies. `examples/interop.cr` is the runnable form of every snippet
+  (`make examples`, `PRISM_EXAMPLE_SPECS=1`), and the README now carries the
+  short version.
 - `str_to_uppercase`, `str_to_lowercase`, `str_trim`, `str_trim_start` and
   `str_trim_end` expressions, over `arrow-cr`'s UTF-8 kernels (Unicode-aware, like
   Polars' default): `col("x").str_to_uppercase` maps `"héllo"` to `"HÉLLO"`, where

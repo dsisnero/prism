@@ -25,7 +25,7 @@ make update    # shards update
 make format    # crystal tool format src spec bench examples
 make lint      # ameba src spec bench examples
 make test      # crystal spec
-make examples  # run examples/quickstart.cr and examples/parquet.cr
+make examples  # run examples/quickstart.cr, parquet.cr and interop.cr
 make bench     # crystal run --release bench/main.cr
 make docs      # crystal docs -o api
 make clean     # remove temp/, api/, .crystal-cache
@@ -39,6 +39,7 @@ volume they can otherwise be mistaken for `*_spec.cr` files. See
 
 - [Resuming work](docs/resuming.md)
 - [Coming from Polars](docs/polars-parity.md)
+- [Working with Arrow and IO](docs/arrow-interop.md)
 - [Architecture](docs/architecture.md)
 - [Development](docs/development.md)
 - [Coding Guidelines](docs/coding-guidelines.md)

@@ -606,11 +606,12 @@ aggregation (`col("a").sum.mean`) has no defined cross-group meaning, so it keep
 the per-group evaluation rather than acquiring one silently.
 
 `variance`/`std` are `Arrow.variance`/`Arrow.stddev`, a one-pass Welford kernel
-(`VarianceOptions(ddof:)`) that applies Prism's rule — nil when `count <= ddof` —
-so there are no full-length temporaries per group (3.6x faster than the four-pass
-`sum((x - mean)^2)` it replaced). `mean` stays `sum / non-null count`, which
-measures *faster* than `Arrow.mean` (2.5 ms against 5.0 ms on 1e6 rows), and
-`median` is still `sort` plus the middle row because there is no quantile kernel.
+(`VarianceOptions(ddof:)`) that applies Prism's rule — nil when `count <= ddof`
+— so there are no full-length temporaries per group (3.6x faster than the
+four-pass `sum((x - mean)^2)` it replaced). `mean` stays `sum / non-null count`,
+which measures *faster* than `Arrow.mean` (2.5 ms against 5.0 ms on 1e6 rows),
+and `median` is still `sort` plus the middle row because there is no quantile
+kernel.
 
 Null keys form one group. `null_keys: :first | :last` controls placement
 (:first matches Arrow's `ASC NULLS FIRST` default); `:drop` filters null-key rows
@@ -645,8 +646,8 @@ instead of forcing one large batch.
 
 Row-group pruning was disabled for a while: `parquet-cr` used to shift
 null-bearing columns by one row per null when a filter was combined with a
-projection (`shard_issues/parquet-cr.done.2.md`). Fixed upstream in `5883ff1`, and the
-reproduction is kept as a spec guard.
+projection (`shard_issues/parquet-cr.done.2.md`). Fixed upstream in `5883ff1`,
+and the reproduction is kept as a spec guard.
 
 Writing defaults follow Polars rather than the Parquet crate: zstd level 3 with
 page statistics. The footer is written by `ArrowWriter#close` on the success
@@ -660,10 +661,10 @@ every column as string, and Prism builds that schema itself from the header:
 so it returns every field as `Null`, and passing that through read the right
 number of rows with every value null (reported downstream as
 `shard_issues/prism.2.md`, fixed in Phase 26). A `Null` inference is never kept
-either, whatever the window: a column whose first `infer_rows` records were empty
-falls back to `Utf8`, because a `Null` column reads every *later* value as null —
-row 101's `5` would vanish — and Polars infers `String` there for the same
-reason. A header-only file lands on the same path.
+either, whatever the window: a column whose first `infer_rows` records were
+empty falls back to `Utf8`, because a `Null` column reads every *later* value as
+null — row 101's `5` would vanish — and Polars infers `String` there for the
+same reason. A header-only file lands on the same path.
 
 A supplied `schema:` is matched **by name**, not by position. `arrow-cr`'s reader
 parses positionally, so a schema in another order used to swap two same-typed
@@ -701,6 +702,11 @@ reader, with a null in the middle of each.
   `Prism::UnsupportedOperation` naming the column and pointing at Parquet or IPC,
   before the file is opened. Polars refuses the same dtypes from its CSV
   serializer; Prism's message names the column, Polars' does not.
+
+The user-facing recipes for all three formats — building columns, writer and
+reader options, the lazy plan, and the dependency-level paths Prism does not
+wrap — are in [arrow-interop.md](arrow-interop.md), with every snippet runnable
+as [`examples/interop.cr`](../examples/interop.cr).
 
 ## Joins
 

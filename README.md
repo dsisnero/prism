@@ -244,13 +244,35 @@ typed.row(1)                              # => UserSchema::Row
 typed.row(1).to_h                         # => {"id" => 2, "name" => "bob", ...}
 ```
 
-### Interoperability
+### Interoperability and IO
+
+A frame is Arrow, so the dependency's own recipes still apply: build columns with
+`from_values`/`from_nullable`/builders, read a column back as Arrow, and move the
+frame through CSV, IPC and Parquet. The
+[Arrow and IO guide](docs/arrow-interop.md) ports every runnable recipe from
+`arrow-cr` and `parquet-cr` — including what deliberately stays with them — and
+[`examples/interop.cr`](examples/interop.cr) runs them. The short version:
 
 ```crystal
-batch = Arrow::RecordBatch.from_columns({id: ids, price: prices})
+batch = Arrow::RecordBatch.from_columns({
+  id:    Arrow::Int64Array.from_values([1_i64, 2_i64]),
+  price: Arrow::Float64Array.from_nullable([10.0, nil]),
+})
 df = Prism.from_arrow(batch)
 df.to_arrow == batch   # schema, nullability and values preserved
+
+df.write_csv("out.csv")            # Prism.read_csv("out.csv") infers the schema
+df.write_ipc("out.arrow")          # or write_ipc(io, stream: true)
+df.write_parquet("out.parquet", compression: :zstd, row_group_size: 1_000)
+Prism.read_parquet("out.parquet", columns: ["id"], predicate: col("price") > 10.0)
 ```
+
+CSV carries no dtypes: inference reads numbers as `Float64`, `infer_rows: 0`
+reads every column as text, and a `schema:` keeps the dtype you wrote (say
+`Float32`). Parquet and IPC keep the schema; the Parquet reader decodes only the
+projected columns and pushes the predicate into the reader as a row filter. A
+chunked frame's nullability is the union of its batches', so splitting a
+nullable column across files or batches cannot make the column lie.
 
 ## Performance, measured
 
@@ -276,6 +298,7 @@ table and caveats: [docs/benchmarks.md](docs/benchmarks.md).
 | | |
 | --- | --- |
 | [Coming from Polars](docs/polars-parity.md) | Verb and expression map, plus the semantics that differ on purpose |
+| [Working with Arrow and IO](docs/arrow-interop.md) | Building columns, `Series` accessors, CSV/IPC/Parquet recipes, and what stays in the dependencies |
 | [Architecture](docs/architecture.md) | Chunking, zero-copy rules, expressions, grouping, joins, IO, memory |
 | [Benchmarks](docs/benchmarks.md) | Scenarios, numbers, and what they decide |
 | [Testing](docs/testing.md) | Spec layout, oracles, compile-time and example specs |
@@ -291,9 +314,10 @@ table and caveats: [docs/benchmarks.md](docs/benchmarks.md).
 Runnable versions of the snippets above live in [`examples/`](examples/):
 
 ```bash
-make examples                        # quickstart + Parquet pushdown; prints tables
+make examples                        # runs all three; prints tables
 crystal run examples/quickstart.cr   # in-memory: expressions, group_by, join
 crystal run examples/parquet.cr      # write/read, projection + predicate pushdown
+crystal run examples/interop.cr      # Arrow arrays, CSV, IPC, Parquet, IO recipes
 crystal run examples/viewer.cr       # interactive table browser; `q` quits
 ```
 
@@ -308,7 +332,7 @@ snippet that stops working fails a spec.
 conditionals (`if_else`/`case_when`), set membership (`is_in`), vectorized
 grouped aggregation, a rewritten sort engine with a bounded window, and a
 [Polars mapping](docs/polars-parity.md). The API in this README is implemented,
-tested (554 specs plus opt-in compile and example suites) and measured.
+tested (945 examples plus opt-in compile and example suites) and measured.
 Deliberately out of scope: no index/row labels, no pivot/melt, no window
 functions, no SQL or string-expression parser, no multi-threaded engine, and no
 async/object store IO. Every Arrow dtype the library accepts materializes into a
