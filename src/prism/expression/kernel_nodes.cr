@@ -42,15 +42,6 @@ module Prism
       )
     end
 
-    def require_temporal(operand : Expr, schema : Arrow::Schema) : Arrow::DataType
-      dtype = decoded_dtype(operand.dtype(schema))
-      return dtype if temporal?(dtype)
-
-      raise DtypeError.new(
-        "#{subject(operand)} must be a temporal column for a date part; it is #{dtype}"
-      )
-    end
-
     def require_rankable(operand : Expr, schema : Arrow::Schema) : Arrow::DataType
       dtype = decoded_dtype(operand.dtype(schema))
       # Decimals are rankable: `Arrow.rank` orders their storage integer, and a
@@ -65,14 +56,138 @@ module Prism
       )
     end
 
-    private def temporal?(dtype : Arrow::DataType) : Bool
+    # The dtype a substring predicate runs on.
+    #
+    # `arrow-cr`'s LIKE kernels cover the variable-length string and binary
+    # layouts; `FixedSizeBinary` is binary but has no arm there, so it is
+    # refused here with the column named instead of failing inside the kernel.
+    def require_like(operand : Expr, schema : Arrow::Schema) : Arrow::DataType
+      dtype = require_string(operand, schema)
       case dtype.kind
-      when .date32?, .date64?, .time32?, .time64?, .timestamp?,
-           .interval?, .duration?
+      when .utf8?, .large_utf8?, .utf8_view?,
+           .binary?, .large_binary?, .binary_view?
+        dtype
+      else
+        raise DtypeError.new(
+          "#{subject(operand)} must be a variable-length string or binary " \
+          "column for a substring predicate; it is #{dtype}"
+        )
+      end
+    end
+
+    # The needle encoded in the haystack's own layout.
+    #
+    # The LIKE kernels require identical data types (`LargeUtf8 contains Utf8`
+    # is refused), so a `Utf8` needle only works against a `Utf8` column; the
+    # literal has to match the operand instead of always being built as `Utf8`.
+    def needle(text : String, dtype : Arrow::DataType) : Arrow::ArrayBase
+      bytes = text.to_slice
+      case dtype.kind
+      when .utf8?         then Arrow::StringArray.from_values([text]).as(Arrow::ArrayBase)
+      when .large_utf8?   then Arrow::LargeStringArray.from_values([text]).as(Arrow::ArrayBase)
+      when .utf8_view?    then Arrow::StringViewArray.from_values([text]).as(Arrow::ArrayBase)
+      when .binary?       then Arrow::BinaryArray.from_values([bytes]).as(Arrow::ArrayBase)
+      when .large_binary? then Arrow::LargeBinaryArray.from_values([bytes]).as(Arrow::ArrayBase)
+      else                     Arrow::BinaryViewArray.from_values([bytes]).as(Arrow::ArrayBase)
+      end
+    end
+
+    # The dtype a case/trim transform produces.
+    #
+    # The kernels cover `Utf8` and `LargeUtf8`. A `Utf8View` column is cast to
+    # `Utf8` first (lossless, and the result is `Utf8`), while a binary layout is
+    # refused: upper-casing bytes is not a string operation, and the kernel says
+    # "not implemented" without naming the column.
+    def transform_dtype(operand : Expr, schema : Arrow::Schema) : Arrow::DataType
+      dtype = decoded_dtype(operand.dtype(schema))
+      case dtype.kind
+      when .utf8?       then Arrow::DataType.utf8
+      when .large_utf8? then Arrow::DataType.large_utf8
+      when .utf8_view?  then Arrow::DataType.utf8
+      else
+        raise DtypeError.new(
+          "#{subject(operand)} must be a UTF-8 string column for a case or " \
+          "whitespace transform; it is #{dtype}"
+        )
+      end
+    end
+
+    # The operand in one of the two layouts the transform kernels implement.
+    def transform_array(array : Arrow::ArrayBase) : Arrow::ArrayBase
+      return array unless array.data_type.kind.utf8_view?
+
+      Arrow.cast(array, Arrow::DataType.utf8)
+    end
+
+    # The dtype a regular-expression match runs on.
+    #
+    # The kernel reads values through its string accessor, which has no binary
+    # arm (`ArgumentError: unreachable string type`); refuse those with the
+    # column named.
+    def require_regex(operand : Expr, schema : Arrow::Schema) : Arrow::DataType
+      dtype = decoded_dtype(operand.dtype(schema))
+      case dtype.kind
+      when .utf8?, .large_utf8?, .utf8_view?
+        dtype
+      else
+        raise DtypeError.new(
+          "#{subject(operand)} must be a UTF-8 string column for a regular " \
+          "expression; it is #{dtype}"
+        )
+      end
+    end
+
+    # The operand dtype, refusing a calendar part the layout does not have.
+    #
+    # The table is the kernel's own (`Arrow.date_part`): a date and a timestamp
+    # answer every part, a time answers the clock parts, a duration the clock
+    # parts plus week/day, a `YearMonth` interval year/month, a `DayTime` or
+    # `MonthDayNano` interval the clock parts plus week/day. Anything else is
+    # refused here rather than as `Compute error: Year does not support: …`.
+    def require_part(
+      operand : Expr,
+      schema : Arrow::Schema,
+      part : Arrow::DatePart,
+    ) : Arrow::DataType
+      dtype = decoded_dtype(operand.dtype(schema))
+      return dtype if part_supported?(dtype, part)
+
+      raise DtypeError.new(
+        "#{subject(operand)} has no #{part.to_s.downcase} part (#{dtype})"
+      )
+    end
+
+    private def part_supported?(dtype : Arrow::DataType, part : Arrow::DatePart) : Bool
+      case dtype.kind
+      when .date32?, .date64?, .timestamp?
         true
+      when .time32?, .time64?
+        clock_part?(part)
+      when .duration?
+        clock_part?(part) || part.week? || part.day?
+      when .interval?
+        interval_part?(dtype.interval_unit, part)
       else
         false
       end
+    end
+
+    private def interval_part?(unit : Arrow::IntervalUnit?, part : Arrow::DatePart) : Bool
+      case unit
+      when Arrow::IntervalUnit::YearMonth
+        part.year? || part.month?
+      when Arrow::IntervalUnit::DayTime
+        clock_part?(part) || part.week? || part.day?
+      when Arrow::IntervalUnit::MonthDayNano
+        part.year? || part.month? || clock_part?(part) || part.week? || part.day?
+      else
+        false
+      end
+    end
+
+    private def clock_part?(part : Arrow::DatePart) : Bool
+      part.hour? || part.minute? || part.second? ||
+        part.millisecond? || part.microsecond? || part.nanosecond?
     end
 
     # `column "x"` for a bare column, the canonical key otherwise, so the error
@@ -162,7 +277,7 @@ module Prism
     end
 
     def dtype(schema : Arrow::Schema) : Arrow::DataType
-      KernelArgs.require_string(@operand, schema)
+      KernelArgs.require_like(@operand, schema)
       Arrow::DataType.boolean
     end
 
@@ -172,9 +287,10 @@ module Prism
 
     def eval(ctx : EvalContext) : Datum
       haystack = KernelArgs.decode(Datums.array(ctx.evaluate(@operand), ctx))
-      # The kernel takes a scalar so the needle is not materialized per row.
+      # The kernel takes a scalar so the needle is not materialized per row, and
+      # it requires the needle's layout to match the haystack's.
       needle = Arrow::Scalar(Arrow::ArrayBase).new(
-        Arrow::StringArray.from_values([@needle]).as(Arrow::ArrayBase)
+        KernelArgs.needle(@needle, haystack.data_type)
       )
 
       case @kind
@@ -214,7 +330,39 @@ module Prism
     end
 
     def dtype(schema : Arrow::Schema) : Arrow::DataType
-      KernelArgs.require_string(@operand, schema)
+      dtype = KernelArgs.require_string(@operand, schema)
+      ensure_length
+      return dtype unless dtype.kind.fixed_size_binary?
+
+      # `Arrow.substring` narrows a fixed-width value to the window it returns,
+      # so the result width follows the offsets instead of the operand's: a
+      # `FixedSizeBinary(2)` sliced to one byte is a `FixedSizeBinary(1)`.
+      width = (dtype.byte_width || 0).to_i64
+      start = if @offset > 0
+                Math.min(@offset, width)
+              elsif @offset == 0
+                0_i64
+              else
+                Math.max(width + @offset, 0_i64)
+              end
+      length = if wanted = @length
+                 Math.min(wanted, width - start)
+               else
+                 width - start
+               end
+      Arrow::DataType.fixed_size_binary(length)
+    end
+
+    # Every layout's kernel raises a bare `ArgumentError` for a negative count;
+    # a constant length can be refused here with the column named.
+    private def ensure_length : Nil
+      return unless length = @length
+      return if length >= 0
+
+      raise DtypeError.new(
+        "#{@operand.error_subject} cannot be sliced to a negative length; " \
+        "it is #{length}"
+      )
     end
 
     def nullable?(schema : Arrow::Schema) : Bool
@@ -277,7 +425,7 @@ module Prism
     end
 
     def dtype(schema : Arrow::Schema) : Arrow::DataType
-      KernelArgs.require_string(@operand, schema)
+      KernelArgs.transform_dtype(@operand, schema)
     end
 
     def nullable?(schema : Arrow::Schema) : Bool
@@ -285,7 +433,9 @@ module Prism
     end
 
     def eval(ctx : EvalContext) : Datum
-      array = KernelArgs.decode(Datums.array(ctx.evaluate(@operand), ctx))
+      array = KernelArgs.transform_array(
+        KernelArgs.decode(Datums.array(ctx.evaluate(@operand), ctx))
+      )
 
       case @kind
       in .upper?      then Arrow.utf8_upper(array)
@@ -323,7 +473,7 @@ module Prism
     end
 
     def dtype(schema : Arrow::Schema) : Arrow::DataType
-      KernelArgs.require_string(@operand, schema)
+      KernelArgs.require_regex(@operand, schema)
       Arrow::DataType.boolean
     end
 
@@ -367,7 +517,7 @@ module Prism
     end
 
     def dtype(schema : Arrow::Schema) : Arrow::DataType
-      KernelArgs.require_temporal(@operand, schema)
+      KernelArgs.require_part(@operand, schema, @part)
       Arrow::DataType.int32
     end
 

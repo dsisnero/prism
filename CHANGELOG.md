@@ -248,6 +248,29 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- An aggregate's declared dtype is the one it can produce. `Agg#dtype` reported
+  the operand's dtype for every function, so `col("s").sum` on a string,
+  `col("d").mean` on a decimal and `min`/`max` on a binary column typed a plan
+  and then raised from `eval` (which is a `Series` call). The declaration now
+  mirrors `Series`' own support sets and raises `Prism::DtypeError` naming the
+  column. The expression dtype matrix (`spec/prism/dtype_matrix_spec.cr`) covers
+  every node over every operand family.
+- `col("x").cast(target)` refuses a pair the cast kernel does not implement, with
+  the column named, instead of declaring the target and letting `eval` raise.
+  `Arrow.can_cast_types` was the wrong gate in both directions (`Utf8` → `Date32`
+  works but is refused; `Interval` → `Int64` is allowed but raises); the pair is
+  now asked of the kernel on a zero-row array.
+- `str_slice` declares the width it returns for a `FixedSizeBinary` column
+  (`FixedSizeBinary(2)` sliced to one byte is `FixedSizeBinary(1)`, not `(2)`),
+  and a negative length raises `Prism::DtypeError` naming the column instead of a
+  bare `ArgumentError` from the kernel.
+- `fill_null(0)` on a string column refuses instead of turning the integer into
+  `"0"`: `FillNull#eval` takes its target from `dtype`, the same way `coalesce`
+  and `if_else` already did, so evaluation is never more permissive than the
+  declaration. A `Null` operand also propagates through `not`, a boolean
+  conjunct, a comparison of two `Null` columns and an `if_else` condition
+  instead of raising from the boolean helper, and a strict cast of an all-null
+  column no longer counts the `Null` layout's uncounted slots as invented nulls.
 - A second limit on a Parquet scan composes with the window already there instead
   of replacing it. `Prism.scan_parquet(path).slice(2, 4).head(3)` read rows 0-2
   rather than 2-4, and `.head(10)` read every row, because `ScanParquet#with_limit`

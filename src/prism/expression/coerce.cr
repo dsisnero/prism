@@ -63,7 +63,11 @@ module Prism
       subject : String,
     ) : Arrow::ArrayBase
       result = Arrow.cast(array, target)
-      invented = result.null_count - array.null_count
+      # `null_count` is 0 for a `Null` array: its slots are null by type, with no
+      # bitmap to count. `logical_null_count` answers the question this test is
+      # actually asking (how many values are null), so a strict cast of an
+      # all-null column produces an all-null target instead of raising.
+      invented = result.logical_null_count - array.logical_null_count
       return result if invented <= 0
 
       raise DtypeError.new(

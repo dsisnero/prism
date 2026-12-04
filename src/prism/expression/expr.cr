@@ -101,11 +101,24 @@ module Prism
     end
 
     # Narrows a datum to a boolean array, broadcasting scalars.
+    #
+    # A `Null` datum is a mask with no answers, so it becomes an all-null
+    # boolean column rather than failing here: a null condition (or a null
+    # conjunct) propagates null, which every caller already treats as "not
+    # true". Without this, `col("n").not` and `filter(col("n"))` declared a
+    # boolean and then raised from inside the helper.
     def boolean_array(datum : Datum, ctx : EvalContext) : Arrow::BooleanArray
       array = array(datum, ctx)
       return array.as(Arrow::BooleanArray) if array.data_type.kind.boolean?
+      return null_boolean(ctx) if array.data_type.kind.null?
 
       raise DtypeError.new("expected a boolean expression, got #{array.data_type}")
+    end
+
+    # A boolean column whose every row is null, for an expression with no
+    # values to compare or select (`Null` operands).
+    def null_boolean(ctx : EvalContext) : Arrow::BooleanArray
+      Arrow::BooleanArray.new_null(ctx.row_count)
     end
 
     # A constant boolean column, as a bitmap. Costs n/8 bytes, not n.

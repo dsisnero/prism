@@ -52,6 +52,24 @@ module SpecDtypes
     ]
   end
 
+  # The expression dtype matrix's superset of `columns`: the same three-row
+  # shape (a null in the middle) plus the layouts that fixture omits because no
+  # writer round-trips them. One table, so every node is asked the same
+  # dtype question over the same operand families.
+  def self.expression_columns : Array(Tuple(String, Arrow::ArrayBase))
+    columns + [
+      {"decimal32", Arrow::PrimitiveArray(Int32).from_nullable([123_i32, nil, -456_i32]).with_data_type(Arrow::DataType.decimal32(9, 2)).as(Arrow::ArrayBase)},
+      {"decimal64", Arrow::PrimitiveArray(Int64).from_nullable([123_i64, nil, -456_i64]).with_data_type(Arrow::DataType.decimal64(18, 2)).as(Arrow::ArrayBase)},
+      {"large_binary", Arrow::LargeBinaryArray.from_nullable([Bytes[1_u8], nil, Bytes[2_u8, 3_u8]]).as(Arrow::ArrayBase)},
+      {"fixed_binary", Arrow::FixedSizeBinaryArray.try_from_sparse_iter_with_size(
+        [Bytes[1_u8, 2_u8], nil, Bytes[3_u8, 4_u8]].each, 2
+      ).as(Arrow::ArrayBase)},
+      {"large_list", Arrow::LargeListArray.from_iter_primitive(Int64, [[1_i64, 2_i64], nil, [3_i64]]).as(Arrow::ArrayBase)},
+      {"interval_day_time", Arrow::PrimitiveArray(Int64).from_nullable([0_i64, nil, 2_000_i64]).with_data_type(Arrow::DataType.interval(Arrow::IntervalUnit::DayTime)).as(Arrow::ArrayBase)},
+      {"interval_month_day_nano", Arrow::PrimitiveArray(Int128).from_nullable([0_i128, nil, 2_000_i128]).with_data_type(Arrow::DataType.interval(Arrow::IntervalUnit::MonthDayNano)).as(Arrow::ArrayBase)},
+    ]
+  end
+
   # Run-end encoded columns are deliberately absent: Parquet has no encoding for
   # them, so a write widens the column to its values dtype (`Int64`) and the
   # round-trip is lossy by the format's rule, not Prism's. IPC carries it exactly;

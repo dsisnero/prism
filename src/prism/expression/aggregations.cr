@@ -40,6 +40,18 @@ module Prism
     def float_output? : Bool
       mean? || std? || variance? || median?
     end
+
+    # What `Prism::Series` accepts for this function, phrased for an error that
+    # names the column. `count`/`first`/`last` take every dtype and never ask.
+    def input_requirement : String
+      case self
+      in .sum?, .mean?                                     then "an integer or float column"
+      in .min?, .max?                                      then "a numeric, boolean or string column"
+      in .std?, .variance?                                 then "a numeric or boolean column"
+      in .median?                                          then "a numeric column"
+      in .count?, .count_all?, .n_unique?, .first?, .last? then "any column"
+      end
+    end
   end
 
   # An aggregation applied to an expression inside `GroupBy#aggregate`.
@@ -67,10 +79,44 @@ module Prism
 
     def dtype(schema : Arrow::Schema) : Arrow::DataType
       input = @operand.dtype(schema)
+      ensure_supported(input)
       return Arrow::DataType.uint32 if @fn.count_like?
       return Arrow::DataType.float64 if @fn.float_output?
 
       input
+    end
+
+    # Refuses a function the operand cannot feed, before any data is read.
+    #
+    # The support sets are `Prism::Series`' own (`#sum`/`#mean` take the integer
+    # and float widths, `#min`/`#max` add booleans and strings, the statistical
+    # kernels take every numeric width and booleans, and `#median` the numeric
+    # widths), because `#eval` is exactly a `Series` call. Without this, `dtype`
+    # promised the operand's dtype and the aggregate raised from `eval` — so a
+    # plan could be typed with a column it could never produce.
+    private def ensure_supported(input : Arrow::DataType) : Nil
+      return if @fn.count_like? || @fn.first? || @fn.last?
+      return if supported?(input)
+
+      raise DtypeError.new(
+        "#{@fn.key_name} requires #{@fn.input_requirement}; " \
+        "#{@operand.error_name.inspect} is #{input}"
+      )
+    end
+
+    private def supported?(input : Arrow::DataType) : Bool
+      case @fn
+      in .sum?, .mean?
+        input.integer? || input.floating?
+      in .min?, .max?
+        input.integer? || input.floating? || input.kind.boolean? || input.string?
+      in .std?, .variance?
+        input.numeric? || input.kind.boolean?
+      in .median?
+        input.numeric?
+      in .count?, .count_all?, .n_unique?, .first?, .last?
+        true
+      end
     end
 
     # Whether a group's value can be null.

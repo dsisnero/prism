@@ -136,7 +136,13 @@ module Prism
         require_boolean(@right, schema)
         Arrow::DataType.boolean
       elsif @op.comparison?
-        target = Coerce.target(@left, @right, schema)
+        target = begin
+          Coerce.target(@left, @right, schema)
+        rescue error : DtypeError
+          raise DtypeError.new(
+            "#{@left.error_subject} #{@op.key_name} #{@right.error_subject}: #{error.message}"
+          )
+        end
         # A nested value has no comparison kernel (arrow-rs' `eq` refuses it), so
         # the dtype check names the operand instead of letting the kernel raise.
         if target.nested?
@@ -147,7 +153,16 @@ module Prism
         end
         Arrow::DataType.boolean
       else
-        Coerce.arithmetic_plan(@op, @left, @right, schema).result
+        begin
+          Coerce.arithmetic_plan(@op, @left, @right, schema).result
+        rescue error : DtypeError
+          # `Coerce` speaks in dtypes; the caller wrote columns. Naming both
+          # operands keeps the same rule the `Series` verbs follow (`"v":
+          # cannot combine ...`) on the expression surface too.
+          raise DtypeError.new(
+            "#{@left.error_subject} #{@op.key_name} #{@right.error_subject}: #{error.message}"
+          )
+        end
       end
     end
 
@@ -177,6 +192,9 @@ module Prism
       if @op.comparison?
         target = ctx.comparison_target(@left, @right)
         check_literals_fit(target)
+        # Two `Null` operands have nothing to compare and Arrow's kernels refuse
+        # the pair; null propagation answers every row null instead.
+        return Datums.null_boolean(ctx) if target.kind.null?
 
         left = Coerce.cast(ctx.evaluate(@left), target)
         right = Coerce.cast(ctx.evaluate(@right), target)
@@ -360,11 +378,21 @@ module Prism
 
     def dtype(schema : Arrow::Schema) : Arrow::DataType
       dtype = @operand.dtype(schema)
-      unless dtype.numeric? || dtype.kind.duration?
-        raise DtypeError.new("neg requires a numeric column; #{@operand.key} is #{dtype}")
-      end
+      return dtype if negatable?(dtype)
 
-      dtype
+      raise DtypeError.new(
+        "neg requires a signed numeric or duration column; " \
+        "#{@operand.error_subject} is #{dtype}"
+      )
+    end
+
+    # Arrow's negation kernel implements the signed widths, the decimals, the
+    # floats and durations; an unsigned value has no two's-complement negative,
+    # so the kernel refuses it and the declaration has to refuse it too.
+    private def negatable?(dtype : Arrow::DataType) : Bool
+      return true if dtype.kind.duration?
+
+      dtype.numeric? && !dtype.unsigned_integer?
     end
 
     def nullable?(schema : Arrow::Schema) : Bool
@@ -514,8 +542,40 @@ module Prism
     end
 
     def dtype(schema : Arrow::Schema) : Arrow::DataType
-      @operand.dtype(schema)
+      source = @operand.dtype(schema)
+      ensure_pair(source)
       @target
+    end
+
+    # Refuses a pair the cast kernel does not implement, before any data is read.
+    #
+    # `Arrow.can_cast_types` is not the gate: it says no to `Utf8` -> `Date32`
+    # (which works) and yes to `Interval` -> `Int64` (which raises). A zero-row
+    # array asks the kernel the pair question directly and costs no data, so
+    # `dtype` reports the target exactly when `eval` can produce it. A value the
+    # target cannot represent is still a cast-time failure (`cast_exact`), not a
+    # dtype one — the probe carries no values.
+    private def ensure_pair(source : Arrow::DataType) : Nil
+      return if source == @target
+      return if @overflowing && Coerce.overflowable?(source, @target)
+      return if pair_castable?(source)
+
+      raise DtypeError.new(
+        "cannot cast #{@operand.error_subject} from #{source} to #{@target}: " \
+        "the cast kernel does not support that pair"
+      )
+    end
+
+    private def pair_castable?(source : Arrow::DataType) : Bool
+      Arrow.cast(Arrow.new_null_array(source, 0), @target)
+      true
+    rescue Arrow::ArrowError
+      false
+    rescue
+      # A layout with no empty representation (a run-end or union type) cannot
+      # answer the probe; leave it to the kernel rather than refusing a cast that
+      # may work.
+      true
     end
 
     # A strict cast does not change which rows are null — `Coerce.cast_exact`
@@ -543,6 +603,14 @@ module Prism
       else
         Coerce.cast(datum, @target)
       end
+    rescue error : Arrow::ArrowError
+      # An unsupported pair (`Binary` to `Int64`, `Interval` to anything) is
+      # rejected by the kernel, whose message names the dtypes but not the
+      # column. `DtypeError` is the one this layer raises, so it says both.
+      raise DtypeError.new(
+        "cannot cast #{@operand.error_subject} from " \
+        "#{@operand.dtype(ctx.schema)} to #{@target}: #{error.message}"
+      )
     end
   end
 
@@ -624,8 +692,12 @@ module Prism
     end
 
     def eval(ctx : EvalContext) : Datum
+      # `dtype` is the one place the fill rule lives: asking it here makes the
+      # evaluation refuse exactly what the declaration refuses, instead of a
+      # safe cast quietly turning `fill_null(0)` on a string column into "0".
+      target = dtype(ctx.schema)
       array = Datums.array(ctx.evaluate(@operand), ctx)
-      replacement = Coerce.cast(ctx.evaluate(@replacement), array.data_type)
+      replacement = Coerce.cast(ctx.evaluate(@replacement), target)
 
       Datums.zip(Arrow.is_not_null(array), array, replacement)
     end
@@ -662,6 +734,8 @@ module Prism
       target = @operands.first.dtype(schema)
       @operands[1..].each { |operand| target = Coerce.unify(target, operand.dtype(schema)) }
       target
+    rescue error : DtypeError
+      raise DtypeError.new("#{key}: #{error.message}")
     end
 
     # A coalesce is nullable only if every operand is: a non-null operand on
@@ -671,10 +745,17 @@ module Prism
     end
 
     def eval(ctx : EvalContext) : Datum
-      accumulator = Datums.array(ctx.evaluate(@operands.first), ctx)
+      # Cast to the dtype `#dtype` declares: the operands can disagree (an
+      # `Int32` and an `Int64` column, `Utf8` and `LargeUtf8`), and keeping the
+      # first operand's dtype made the produced array disagree with the schema
+      # the planner built — `RecordBatch.try_new` then refused the result.
+      target = dtype(ctx.schema)
+      accumulator = Datums.array(Coerce.cast(ctx.evaluate(@operands.first), target), ctx)
+      # Every operand is null, so the coalesce is too; `zip` has no Null arm.
+      return accumulator if target.kind.null?
 
       @operands[1..].each do |operand|
-        replacement = Coerce.cast(ctx.evaluate(operand), accumulator.data_type)
+        replacement = Coerce.cast(ctx.evaluate(operand), target)
         accumulator = Datums.zip(
           Arrow.is_not_null(accumulator),
           accumulator,
@@ -729,7 +810,14 @@ module Prism
       # same rule arithmetic does: it adopts the column's dtype when the cast is
       # lossless (`int32_col` + `lit(7)` stays `Int32`) and widens both sides when
       # it is not (`int_col` against `1.5` runs in `Float64`).
-      Coerce.target(@then_value, @else_value, schema)
+      begin
+        Coerce.target(@then_value, @else_value, schema)
+      rescue error : DtypeError
+        raise DtypeError.new(
+          "if_else branches #{@then_value.error_subject} and " \
+          "#{@else_value.error_subject}: #{error.message}"
+        )
+      end
     end
 
     # A null condition selects the else branch, so a non-null `else_value`
@@ -741,10 +829,10 @@ module Prism
 
     def eval(ctx : EvalContext) : Datum
       target = dtype(ctx.schema)
-      mask = Datums.array(ctx.evaluate(@condition), ctx)
+      mask = Datums.boolean_array(ctx.evaluate(@condition), ctx)
 
       Datums.zip(
-        mask.as(Arrow::BooleanArray),
+        mask,
         Coerce.cast(ctx.evaluate(@then_value), target),
         Coerce.cast(ctx.evaluate(@else_value), target),
       )
@@ -752,7 +840,9 @@ module Prism
 
     private def require_boolean!(condition : Expr, schema : Arrow::Schema) : Nil
       dtype = condition.dtype(schema)
-      return if dtype.kind.boolean?
+      # A `Null` condition has no true row, so every row selects the else
+      # branch — the same rule a null mask already follows in `Arrow.zip`.
+      return if dtype.kind.boolean? || dtype.kind.null?
 
       raise DtypeError.new(
         "if_else needs a boolean condition; #{condition.error_subject} is #{dtype}"
@@ -809,7 +899,11 @@ module Prism
     def dtype(schema : Arrow::Schema) : Arrow::DataType
       # Raising here is what rejects `col("i").is_in(["a"])` before any data is
       # read; `Membership.matches` computes the same target at run time.
-      Membership.target(@operand.dtype(schema), @values.data_type)
+      begin
+        Membership.target(@operand.dtype(schema), @values.data_type)
+      rescue error : DtypeError
+        raise DtypeError.new("#{@operand.error_subject}: #{error.message}")
+      end
       Arrow::DataType.boolean
     end
 
