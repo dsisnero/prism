@@ -79,16 +79,24 @@ describe "Prism.concat matrix" do
     batch_count(stacked).should eq(0)
   end
 
-  it "requires a row-carrying frame to match the nullability it joins" do
+  it "unions the nullability of the frames it stacks" do
     reference = schema_frame(nn_schema, 2)
     loose = schema_frame(nullable_schema, 1)
 
-    expect_raises(Prism::SchemaError, /column k: expected non-null, got nullable/) do
-      Prism.concat([reference, loose])
+    [Prism.concat([reference, loose]), Prism.concat([loose, reference])].each do |stacked|
+      stacked.row_count.should eq(3)
+      stacked.schema.fields.map(&.nullable?).should eq([true, true])
+      stacked["k"].to_a.should eq(["x", "x", "x"])
     end
-    expect_raises(Prism::SchemaError, /column k: expected nullable, got non-null/) do
-      Prism.concat([loose, reference])
-    end
+  end
+
+  it "keeps a column non-null when only a zero-row frame is loose" do
+    reference = schema_frame(nn_schema, 2)
+    empty_loose = schema_frame(nullable_schema, 0)
+
+    stacked = Prism.concat([reference, empty_loose, reference])
+    stacked.schema.should eq(reference.schema)
+    stacked.row_count.should eq(4)
   end
 
   it "names the column and the difference when a frame does not fit" do

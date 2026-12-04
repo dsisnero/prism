@@ -31,6 +31,35 @@ module Prism
       nil
     end
 
+    # The schema that satisfies both sides: names, dtypes and field metadata
+    # come from `reference`, and a column is nullable when either side declares
+    # it so. Returns `nil` when the pair differs in something a union cannot
+    # reconcile — a name, a dtype, or field metadata/dictionary state — because
+    # inventing either would change what the data means.
+    #
+    # Nullability is the one field property that is an upper bound rather than
+    # an identity: a column that carries no nulls satisfies a nullable field,
+    # while a column that may carry nulls can only be described by one. That is
+    # why combining two frames unions the flags instead of requiring them equal,
+    # and why the result can never claim a non-null field that holds nulls.
+    def union(reference : Arrow::Schema, actual : Arrow::Schema) : Arrow::Schema?
+      return nil if columns(reference, actual)
+
+      expected = reference.fields.to_a
+      got = actual.fields.to_a
+      fields = expected.map_with_index do |field, index|
+        other = got[index]
+        # Making the reference's nullability match the other field must
+        # reproduce it outright; anything left over is metadata or dictionary
+        # state this union cannot invent.
+        return nil unless field.with_nullable(other.nullable?) == other
+
+        field.with_nullable(field.nullable? || other.nullable?)
+      end
+
+      fields == expected ? reference : Arrow::Schema.new(fields, reference.metadata)
+    end
+
     # The first difference beyond names and dtypes — nullability, then field
     # metadata — for a pair that already agrees on `columns`.
     def rows(reference : Arrow::Schema, actual : Arrow::Schema) : String?

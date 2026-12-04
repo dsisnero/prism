@@ -12,14 +12,29 @@ module Prism
     # The backing batches. Treat as read-only; all verbs return new frames.
     getter batches : Array(Arrow::RecordBatch)
 
-    # Raises `Prism::SchemaError` unless every batch matches `schema`.
+    # Raises `Prism::SchemaError` unless every batch fits `schema`.
     #
-    # The message names the first difference (`column v: Int64 vs Utf8`,
-    # `column v: expected non-null, got nullable`); listing column names was
-    # useless when the names agreed and only the dtype or nullability did not.
+    # A batch that carries no nulls in a column the schema declares nullable is
+    # re-declared with `schema`'s field — its data cannot violate the looser
+    # contract, and the columns are shared rather than copied — so a frame built
+    # from chunks whose nullability was inferred per-chunk (a chunk with no null
+    # declares a non-null field) still works. The opposite direction is refused:
+    # a nullable batch may carry nulls a non-null field promises it cannot.
+    #
+    # The message names the first unfixable difference (`column v: Int64 vs
+    # Utf8`, `column v: expected non-null, got nullable`); listing column names
+    # was useless when the names agreed and only the dtype or nullability did
+    # not.
     def initialize(@schema : Arrow::Schema, @batches : Array(Arrow::RecordBatch))
-      @batches.each_with_index do |batch, index|
-        next if batch.schema == @schema
+      @batches = @batches.map_with_index do |batch, index|
+        next batch if batch.schema == @schema
+
+        # `union` answers "what would both sides accept"; when that is already
+        # this frame's schema, the batch only promised more than the frame does,
+        # so restamping it loses nothing.
+        if widened = SchemaDiff.union(@schema, batch.schema)
+          next Arrow::RecordBatch.try_new(@schema, batch.columns) if widened == @schema
+        end
 
         difference = SchemaDiff.difference(@schema, batch.schema) || "schema differs"
         raise SchemaError.new(

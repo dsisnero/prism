@@ -87,10 +87,21 @@ describe Prism::Series do
       array.to_a.should eq([1_i64, 2_i64, 3_i64, 4_i64])
     end
 
-    it "raises for a series with no chunks" do
+    it "answers an empty array of its dtype for a series with no chunks" do
       series = Prism::Series.new("x", [] of Arrow::ArrayBase, Arrow::DataType.float64)
+      array = series.to_arrow
 
-      expect_raises(Prism::UnsupportedOperation, /to_a/) { series.to_arrow }
+      array.len.should eq(0)
+      array.data_type.should eq(Arrow::DataType.float64)
+      Prism::Values.extract(array).should eq([] of Prism::Value)
+    end
+
+    it "answers an empty array of a container dtype with no chunks" do
+      list = Arrow::DataType.list(Arrow::Field.new("item", Arrow::DataType.int64, true))
+      series = Prism::Series.new("x", [] of Arrow::ArrayBase, list)
+
+      series.to_arrow.data_type.should eq(list)
+      series.to_arrow.len.should eq(0)
     end
   end
 

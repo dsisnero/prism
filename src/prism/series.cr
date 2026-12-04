@@ -249,15 +249,23 @@ module Prism
       return self if target == @dtype
 
       wrap = overflowing && Coerce.overflowable?(@dtype, target)
-      chunks = @chunks.map do |chunk|
-        casted = if wrap
-                   Arrow.cast_overflowing(chunk, target)
-                 elsif strict
-                   Coerce.cast_exact(chunk, target, "series #{@name.inspect}")
-                 else
-                   Coerce.cast(chunk, target)
-                 end
-        casted.as(Arrow::ArrayBase)
+      begin
+        chunks = @chunks.map do |chunk|
+          casted = if wrap
+                     Arrow.cast_overflowing(chunk, target)
+                   elsif strict
+                     Coerce.cast_exact(chunk, target, "series #{@name.inspect}")
+                   else
+                     Coerce.cast(chunk, target)
+                   end
+          casted.as(Arrow::ArrayBase)
+        end
+      rescue error : DtypeError
+        # A strict cast counts the values it loses in the slice it was given, so
+        # a chunked column would report "2 of 2" for a six-row column. Re-ask the
+        # question for the whole column, which is what the message is about.
+        Coerce.cast_exact(to_arrow, target, "series #{@name.inspect}") if @chunks.size > 1
+        raise error
       end
 
       Series.new(@name, chunks, target)
@@ -569,14 +577,11 @@ module Prism
     #
     # A single-chunk series returns its chunk without copying; multi-chunk
     # concatenation is the one place this type allocates. Aggregates do not use
-    # this path.
+    # this path. A series with no chunks — every column of a frame built from a
+    # schema alone — answers an empty array of its dtype, so it behaves like the
+    # zero-row column it is instead of raising.
     def to_arrow : Arrow::ArrayBase
-      if @chunks.empty?
-        raise UnsupportedOperation.new(
-          "#{@name.inspect}: series has no chunks; use #to_a instead of #to_arrow"
-        )
-      end
-
+      return Arrow.make_array(Arrow::ArrayData.new_empty(@dtype)) if @chunks.empty?
       return @chunks.first if @chunks.size == 1
 
       Arrow.concat(@chunks)

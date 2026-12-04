@@ -1,10 +1,12 @@
 module Prism
   # Stacks frames vertically.
   #
-  # Column names and dtypes must match exactly. Nullability only has to match for
-  # a frame that carries rows: a zero-row frame contributes nothing, so it cannot
-  # violate a non-null column, and requiring it made the common "concat the
-  # results, starting from an empty seed" pattern fail on a nullable seed.
+  # Column names and dtypes must match exactly. Nullability is **unioned**, not
+  # compared: a column is nullable in the result when any frame that carries rows
+  # declares it so, because a frame whose column has nulls can only be described
+  # by a nullable field. A zero-row frame contributes nothing (its schema is
+  # never the reason a column widens), so the common "concat the results, starting
+  # from an empty seed" pattern still keeps a non-null column non-null.
   #
   # Collapses to one batch: concatenating chunks is the point of the operation.
   # A failure names the column and the difference — the names-only message this
@@ -13,8 +15,9 @@ module Prism
     list = frames.to_a
     raise ArgumentError.new("concat needs at least one frame") if list.empty?
 
-    # The first frame with rows decides the result schema, so a nullable seed does
-    # not become the output schema; with only empty frames the first one does.
+    # The first frame with rows decides the names and dtypes, so a nullable seed
+    # does not become the output schema; with only empty frames the first one
+    # does. Nullability is then widened by every frame that has rows.
     schema = (list.find { |frame| frame.row_count > 0 } || list.first).schema
     batches = [] of Arrow::RecordBatch
 
@@ -24,9 +27,11 @@ module Prism
       end
       next if frame.row_count == 0
 
-      if difference = SchemaDiff.rows(schema, frame.schema)
+      unless widened = SchemaDiff.union(schema, frame.schema)
+        difference = SchemaDiff.rows(schema, frame.schema) || "field metadata differs"
         raise SchemaError.new("cannot concatenate frame #{index}: #{difference}")
       end
+      schema = widened
       batches << frame.to_arrow
     end
 

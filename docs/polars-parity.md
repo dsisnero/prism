@@ -141,15 +141,18 @@ single-valued: a second column of that name would be silently unreachable. A key
 swap in `rename` and two aliases of one column are still fine, because the
 *result* has unique names.
 
-**`concat` is exact.** Names and dtypes must match field for field; there is no
-`vertical_relaxed` that coerces to a supertype. The strictness is Prism's, not
-Arrow's: `concat_batches` uses the caller's schema and only requires the arrays
-to match, so a laxer nullability rule would work — it is refused because the
-result would publish a non-null field that holds nulls. Nullability is the one
-exception, and only for a frame with no rows, which cannot violate a nullable
-contract, so concatenating results onto an empty accumulator works.
-Horizontal stacking is `hstack`, which requires equal heights and no colliding
-names — there is no `horizontal_extend` that pads with nulls.
+**`concat` is exact on names and dtypes.** Field for field they must match;
+there is no `vertical_relaxed` that coerces to a supertype. Nullability is the
+one exception, and it is **unioned** rather than compared (Phase 65): a column is
+nullable in the result when any frame that carries rows declares it so, so a
+nullable frame stacks onto a non-null one in either order and the result never
+publishes a non-null field that holds nulls. Polars does the same. A zero-row
+frame contributes nothing, so concatenating results onto an empty accumulator
+also works. `Prism.from_batches` unions the flags of its batches and
+`DataFrame.new` restamps a stricter batch to the frame schema for the same reason:
+`from_columns` infers nullability from the data, and a chunk with no nulls is not
+a different column. Horizontal stacking is `hstack`, which requires equal heights
+and no colliding names — there is no `horizontal_extend` that pads with nulls.
 
 **Joins keep Polars' vocabulary, including the sharp edges.** `how: :inner`,
 `:left`, `:right`, `:full` (or its alias `:outer`), `:semi`, `:anti`; `on:` for

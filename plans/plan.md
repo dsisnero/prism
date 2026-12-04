@@ -23,16 +23,16 @@ implicit.
 *Updated 2026-12-04.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(931 examples, ~30 s warm). The table below is the only place that tracks status;
+(945 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
-**Current focus:** none — Phases 0–64 are closed and nothing is queued. The next
+**Current focus:** none — Phases 0–65 are closed and nothing is queued. The next
 unit of work is a new phase chosen from item 3 (the next probe below).
 
 **State:** `0.2.0` is released — tagged `v0.2.0` on 2026-11-03, re-pointed the
 same day at the commit that carries Phase 26 (`is_in`,
 `read_csv(infer_rows: 0)`) because those closed two gaps a consumer was tracking
-and the tag had not left the machine. Everything since is **Phases 27–64**, on
+and the tag had not left the machine. Everything since is **Phases 27–65**, on
 `main` and unreleased: the oracles and fixes for the sort engine, `concat`,
 unique names, `fill_null`, nullability and casts, the IO round trip and option
 matrix, the expression layer over `arrow-cr`'s kernels, the `Series` verbs and
@@ -41,8 +41,9 @@ statistical aggregates, typed-frame parity, lazy parity (`top_n`,
 rule, `cast(overflowing: true)`, the display work (plain, styled, `bubbles`), the
 error-context matrix, the CSV reader/inference fixes, the `Series` comparison and
 `group_by` key matrices, the `Values` materialization and Arrow round-trip
-matrices, the lazy plan matrix, and the expression dtype matrix. The phase table
-below is the record; no phase is open.
+matrices, the lazy plan matrix, the expression dtype matrix, and the chunk
+boundary matrix (with the nullability union that makes chunked frames buildable).
+The phase table below is the record; no phase is open.
 
 **Dependencies verified against:** `arrow-cr` `4cea6a1` (bumped 2026-11-06 by a
 full `shards update` from `fab3c36`: 28 commits of `arrow-ord` comparison/sort
@@ -64,8 +65,8 @@ gitignored, so this line is the record of what the suite below was run against.
    scales the value itself in `Values.duration_value`, and both spec that pin it
    become the regression proof when `arrow-cr` fixes it (then rename it
    `.done.6`). Everything else deferred is in [§17](#17-deferred-work) with an
-   explicit trigger: `concat`'s nullability union and Polars' CSV
-   `extra_columns`/`missing_columns` (when a caller hits either), the three
+   explicit trigger: Polars' CSV `extra_columns`/`missing_columns` (when a caller
+   hits either), the three
    kernel-gated items (`fill_null` a dictionary value, `fill_null(strategy:)` on
    containers, `overflowing:` on a decimal→integer pair), and the local folder
    rename (owner action). None of them waits on Prism code.
@@ -100,27 +101,29 @@ gitignored, so this line is the record of what the suite below was run against.
 
 3. **A new Prism phase starts from a probe.** One screen of calls across a
    surface the oracles do not reach has found something in most phases since 27;
-   Phases 48–64 alone turned up the join coalesce rule, the join-key dtype gap,
+   Phases 48–65 alone turned up the join coalesce rule, the join-key dtype gap,
    the display grid break, the typed-frame verb surface, a column-less `hstack`,
    the no-op `fill_null`, the invalid-date read, the three `Series` comparison
    gaps, the `LargeList` materialization crash, the pruned `group_by` error
    context, the silently-null malformed temporal dtype, the names-only schema
-   mismatch, the scan window a second limit replaced, and the aggregate and cast
-   dtypes that `dtype` promised but `eval` could not produce. Each probe leaves
-   its matrix behind (`multi_batch_spec`, `scan_spec`, the display, combine,
-   fill_null, csv_inference, series_compare, group_by_keys, values_matrix,
-   roundtrip, plan_matrix, error_context, bubbles and dtype_matrix specs), so a
-   later change fails a spec instead of a downstream query. The expression dtype
-   matrix (Phase 64) now guards the `dtype`/`eval` agreement for every node; the
-   next oracle comes from a fresh probe over a surface those matrices do not
-   reach.
+   mismatch, the scan window a second limit replaced, the aggregate and cast
+   dtypes that `dtype` promised but `eval` could not produce, and the nullability
+   inference that made a chunked frame almost impossible to build. Each probe
+   leaves its matrix behind (`multi_batch_spec`, `scan_spec`, the display,
+   combine, fill_null, csv_inference, series_compare, group_by_keys,
+   values_matrix, roundtrip, plan_matrix, error_context, bubbles, dtype_matrix
+   and chunk_matrix specs), so a later change fails a spec instead of a downstream
+   query. The expression dtype matrix (Phase 64) guards the `dtype`/`eval`
+   agreement for every node and the chunk matrix (Phase 65) guards the chunk
+   boundaries and the nullability union; the next oracle comes from a fresh probe
+   over a surface those matrices do not reach.
 
-4. **`0.2.1` waits for a consumer.** `0.2.0` is tagged; Phases 27–64 are
+4. **`0.2.1` waits for a consumer.** `0.2.0` is tagged; Phases 27–65 are
    unreleased and the changelog's `[Unreleased]` section already describes them
    (`Series` verbs and aggregates, typed-frame and lazy parity,
    `cast(overflowing:)`, `bubbles`, the IO/display/compare fixes, the schema-diff
-   message, the `LargeList` read fix, the scan-window composition and the
-   expression dtype matrix). The tag
+   message, the `LargeList` read fix, the scan-window composition, the expression
+   dtype matrix and the nullability union). The tag
    goes on when a consumer needs one, not on a schedule; before tagging, run
    `PRISM_COMPILE_SPECS=1 PRISM_EXAMPLE_SPECS=1 make test` and refresh
    [docs/benchmarks.md](../docs/benchmarks.md) if the numbers moved.
@@ -132,10 +135,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **931 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**933**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**935**, ~1 min); with both
-set the suite is **937**. Run both before a release.
+**Gates:** `make lint` + `make test` green, **945 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**947**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the four example specs (**949**, ~1 min); with both
+set the suite is **951**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -148,8 +151,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–64 follow
-them, the last being the expression dtype matrix (Phase 64).
+round-trip oracle and `2220ccf` the status-block record; phases 33–65 follow
+them, the last being the chunk boundary matrix (Phase 65).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -229,6 +232,7 @@ so a new feature starts from a clean tree.
 | 62 | Arrow round-trip matrix: every dtype through `from_arrow`/`to_arrow`, and schema diffs that name the column | **done** |
 | 63 | Lazy plan matrix: eager parity, plan shape, pushdowns; and limit windows that compose on a scan | **done** |
 | 64 | Expression dtype matrix: every node's declared dtype against the one it produces; aggregates and casts refuse what they cannot feed | **done** |
+| 65 | Chunk boundary matrix: one batch and many agree; nullability is a bound, so stacking batches and frames unions it | **done** |
 
 ---
 
@@ -1008,6 +1012,15 @@ rather than re-deciding dtype, null or ordering semantics on a third surface.
 - `n_unique` is the exception: null counts as one distinct value (Polars'
   contract, so `n_unique == unique.size`), and an all-null column reports `1`.
   `first`/`last` and `median` still follow the skip-nulls rule.
+- A column's **nullable field flag is an upper bound**, not part of its identity.
+  A batch built from data (`Arrow::RecordBatch.from_columns`) declares a
+  non-null field when the column happens to hold no nulls, so combining batches
+  (`Prism.from_batches`) or frames (`Prism.concat`) takes the **union** of the
+  flags: a nullable field accepts data without nulls, and a column that may hold
+  nulls can only be described by a nullable field. `DataFrame.new` restamps a
+  batch that is stricter than the frame's schema to the frame schema (the arrays
+  are shared); the opposite direction is refused with the column named, because
+  the result must never claim a non-null field that holds nulls.
 
 ### 8.2 Numeric coercion matrix
 
@@ -4124,6 +4137,86 @@ bytes of a value) and must not become an element count. Suite: 931 examples.
   and the kernels disagree in both directions, so the cast pair rule asks the
   kernel on a zero-row array rather than duplicating its table.
 
+### Phase 65 — the chunk boundary matrix and the nullability union (done)
+
+A frame is a list of Arrow batches, and the oracles so far mostly built one
+batch. `multi_batch_spec` pinned three verbs; the rest of the surface was only
+assumed to agree across a chunk boundary. This phase made it a property and then
+fixed what the assumption was hiding.
+
+The matrix (`spec/prism/chunk_matrix_spec.cr`) asks three chunkings of one table
+— one six-row batch, three two-row batches, six one-row batches — the same
+questions: rows and row access, the windows (`head`/`tail`/`slice`/ranges,
+including past the end and `0...0`), every ordering verb (`sort_by` in three
+shapes, `distinct` twice, `drop_nulls` twice, `top_n`), filtering, `group_by`
+count and five aggregates, `with_row_index`, `with_column`, `select` with
+expressions, `hstack`, `join`, `concat`, the three `fill_null` shapes, `cast`,
+`to_arrow` values and the display. The same for every column as a `Series`
+(twenty-one answers each, including the refusals, which must be identical too),
+and for two columns whose chunk boundaries differ, where arithmetic and
+comparison have to consolidate. A separate frame interleaves zero-row batches at
+the start, middle and end. Everything agreed, which is the useful result: the
+element-wise verbs stay chunk-shaped and the global ones collapse, as §14 says.
+
+What did not agree was construction. `Arrow::RecordBatch.from_columns` infers a
+field's nullability from the data, so a chunk with no nulls declares a non-null
+field — and `from_batches`, `concat` and `DataFrame.new` refused the moment a
+nullable chunk met a non-null one, in either order. Splitting a nullable column
+across batches therefore had to be done by hand, with an explicit nullable
+schema, which no reader-facing path does. The old rule (deferred in §17 as
+"when a caller hits it") treated nullability as part of a column's identity.
+
+It is a bound instead: **a nullable field accepts any data; a non-null field
+accepts only data without nulls; and the frame's flag is the union of what its
+inputs declare.** So:
+
+- `SchemaDiff.union(a, b)` answers the schema that satisfies both — names,
+  dtypes and metadata from `a`, and a nullable field wherever either side is —
+  or `nil` when the pair differs in something a union cannot invent (a name, a
+  dtype, field metadata, dictionary state).
+- `DataFrame.new` accepts a batch that is *stricter* than the frame's schema
+  (non-null where the frame is nullable) and restamps it to the frame schema, so
+  every batch in a frame carries the frame's schema. The opposite direction is
+  still refused with `column v: expected non-null, got nullable`, because a
+  nullable batch may carry the nulls the field promises it cannot.
+- `Prism.from_batches` without an explicit schema folds the union over its
+  batches; with one, that schema is the contract (stricter batches are accepted,
+  looser ones refused).
+- `Prism.concat` unions the flags of the frames that carry rows and keeps the
+  zero-row exemption, which also means an empty seed never widens a column.
+
+Three smaller fixes came out of the same probe:
+
+- `Series#to_arrow` answers an empty array of its dtype for a series with no
+  chunks — every column of a schema-only frame — instead of raising. The old
+  refusal made `Prism::Values.extract(df["a"].to_arrow)` impossible for a
+  zero-row frame whose `to_arrow` works.
+- A strict `Series#cast` on a chunked column reported the failing count and the
+  sample of the chunk it happened to fail in (`2 of 2`) for a six-row column. It
+  now re-asks the question for the whole column on the error path, so the message
+  describes the series.
+- The matrix's `Series#cast` case was the only cross-chunk disagreement, which is
+  how that was found.
+
+**Acceptance:** `spec/prism/chunk_matrix_spec.cr` — twelve examples over the
+three chunkings, the gapped frame, the per-column answers, cross-chunk
+arithmetic, the union/refusal pairs, the restamp and the zero-chunk column. The
+three specs that pinned the old rule were rewritten (`combine_spec`'s
+nullability refusal, `roundtrip_spec`'s nullability message, `series_spec`'s
+`to_arrow` refusal). Suite: 945 examples.
+
+**Notes carried forward:**
+
+- **A schema flag inferred from data is a lower bound.** Anything that combines
+  batches has to union it, never compare it; the zero-row exemption was the first
+  half of this rule and chunk nullability is the second.
+- **Restamping is free.** `RecordBatch.try_new` reuses the arrays, so declaring a
+  stricter batch under a looser schema copies nothing; there is no reason to make
+  callers build a nullable array to say "this column may have nulls".
+- **A per-chunk error is a wrong error.** Any message that counts values has to
+  count the column, not the slice the kernel happened to see; check kernel-shaped
+  output in the chunk matrix, not just values.
+
 ## 13. Testing strategy
 
 - Spec layout mirrors `src/prism/`. See
@@ -4808,7 +4901,7 @@ forgotten; if an item becomes urgent, it moves up rather than disappearing.
 | Typed row structs: `define_schema` generating `S::Row` so rows are nominal | only meaningful for a declared schema, and nested fields would still be containers (§10 "Why `Values` returns containers") | 13 (done) |
 | Interval materialization: `Value` had no month/day/nano member, so interval columns could not reach `to_a`/`rows`/display | it needed a value shape for all three Arrow units; `Arrow::IntervalValue` is that shape, so no new type was introduced | 14 (done) |
 | Dictionary-encoded float keys were compared by value but not canonicalized | the values are what gets encoded, so canonicalizing them in place keeps the dictionary dtype and makes keying agree with plain float columns | 14 (done) |
-| `concat` nullability union | nullability is checked per frame today (a zero-row frame is exempt); unioning the flags would be lossless since `concat_batches` takes the caller's schema, but no caller has needed the looser rule | when a caller hits it |
+| `concat` nullability union | closed in Phase 65: `SchemaDiff.union` widens the flags and `DataFrame.new` restamps a stricter batch, so a nullable chunk no longer has to be built by hand | 65 (done) |
 | Floats nested inside list/struct/map key columns are still `totalOrder` | reaching a float child means rebuilding the parent layout; nested key columns are rare and the limit is documented in `Prism::RowKeys` | 17 (done) |
 | Crystal's stdlib `CSV` as the lexer for `read_csv` | measured (Phase 32): stdlib lex + builders was 1.4–2.2x faster than `arrow-cr`'s reader on 1e6×4, and writes no faster, but the typed half is arrow-cast's parsers (dates, times, timestamps, durations, intervals, decimals) and `CSV.parse` materialises every cell where `arrow-cr` streams batches. `batch_size` was ruled out as the cause. Filed as `shard_issues/arrow-cr.done.4.md` and fixed upstream in `fab3c36`; the reader is now 0.62–0.66x of the stdlib path, so a second reader inside Prism stays declined | closed |
 | Polars' `extra_columns='ignore'` / `missing_columns='insert'` for `read_csv(schema:)` | both silently accept a schema that does not match the file (ignore a column, or invent one full of nulls). Prism raises instead; a caller who wants either behaviour has not appeared | when a caller hits it |

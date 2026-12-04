@@ -194,6 +194,17 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Changed
 
+- `Prism.concat` unions nullability instead of comparing it: a column is
+  nullable in the result when any frame with rows declares it so, so a nullable
+  frame stacks onto a non-null one in either order (previously refused in both
+  directions). A zero-row frame still contributes nothing, so an empty seed
+  never widens a column. `Prism.from_batches` folds the same union over its
+  batches, and `DataFrame.new` accepts a batch that is *stricter* than the frame
+  schema (non-null where the frame is nullable) by restamping it — the arrays are
+  shared, nothing is copied. This matters because `Arrow::RecordBatch.from_columns`
+  infers nullability from the data, so a chunk with no nulls declared a non-null
+  field and a nullable column could not be split across batches at all. A
+  nullable batch under a non-null field is still refused, naming the column.
 - `group_by` declares the nullability it can prove instead of marking every key
   and aggregate nullable. A key follows the source field (`null_keys: :drop`
   makes it non-null, since the null-key rows are gone), and an aggregate goes
@@ -248,6 +259,14 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- `Series#to_arrow` answers an empty array of its dtype for a column with no
+  chunks — every column of a schema-only frame — instead of raising
+  `Prism::UnsupportedOperation`. The frame's own `to_arrow` already worked, so
+  only the column accessor was unusable.
+- A strict `Series#cast` on a chunked column reports the whole column in its
+  failure message. The count and the sample came from the chunk the cast
+  happened to fail in, so a six-row column split into three reported "2 of 2
+  values do not fit".
 - An aggregate's declared dtype is the one it can produce. `Agg#dtype` reported
   the operand's dtype for every function, so `col("s").sum` on a string,
   `col("d").mean` on a decimal and `min`/`max` on a binary column typed a plan

@@ -214,7 +214,7 @@ describe "Arrow round trip" do
       end
     end
 
-    it "names a nullability difference" do
+    it "unions a nullability difference instead of naming it" do
       strict = frame_with(
         Arrow::Field.new("v", Arrow::DataType.int64, false),
         Arrow::Int64Array.from_values([1_i64]).as(Arrow::ArrayBase),
@@ -224,11 +224,15 @@ describe "Arrow round trip" do
         Arrow::Int64Array.from_nullable([nil]).as(Arrow::ArrayBase),
       )
 
-      expect_raises(Prism::SchemaError, /column v: expected non-null, got nullable/) do
-        Prism.from_batches([strict, loose])
+      [Prism.from_batches([strict, loose]), Prism.from_batches([loose, strict])].each do |frame|
+        frame.schema.fields[0].nullable?.should be_true
+        frame.row_count.should eq(2)
       end
-      expect_raises(Prism::SchemaError, /column v: expected nullable, got non-null/) do
-        Prism.from_batches([loose, strict])
+
+      # An explicit schema is the contract: a batch that may carry nulls cannot
+      # be restamped under a non-null field, and the message names the column.
+      expect_raises(Prism::SchemaError, /column v: expected non-null, got nullable/) do
+        Prism.from_batches([loose], schema: strict.schema)
       end
     end
 

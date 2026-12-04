@@ -64,6 +64,16 @@ both (it sums `num_rows` for an empty field list and returns
 column-less frames is the one shape a record batch cannot express, so it returns
 the empty frame rather than asking Arrow for a batch with no columns.
 
+Every batch a frame holds carries the frame's schema, but a batch *built* from
+data does not: `RecordBatch.from_columns` infers each field's nullability from
+the column, so a chunk with no nulls declares a non-null field. A column's
+nullability is therefore the union of what its chunks and frames declare (a
+nullable field accepts data without nulls; a non-null field does not accept
+nulls), and a batch that only promises more than the frame does is restamped to
+the frame schema. `DataFrame.new`, `Prism.from_batches` and `Prism.concat` all
+follow that rule; see [`plans/plan.md` §8](../plans/plan.md#8-semantics) for the
+rest of the null rules.
+
 ## What stays in Arrow, and where it stops
 
 The rule: **data stays in Arrow buffers until an edge forces materialization.**
@@ -724,14 +734,25 @@ source schema, which declares non-nullable columns that the join nulls. The join
 therefore rebuilds the batch against a relaxed schema and restores precise
 nullability when composing the result.
 
-`Prism.concat` stacks frames vertically (names and dtypes must match; nullability
-only for a frame that carries rows, since a zero-row frame cannot violate a
-non-null column) and `hstack` places columns side by side (row counts must match,
-names must not collide). Both collapse to a single batch, since combining is the
-point. The strictness is Prism's, not Arrow's: `concat_batches` takes the caller's
-schema and only requires the arrays' types to match, so it would happily stack a
-nullable column into a non-null field — Prism refuses that frame instead, because
-the result would claim a contract the data breaks.
+`Prism.concat` stacks frames vertically and `hstack` places columns side by side
+(row counts must match, names must not collide). Both collapse to a single batch,
+since combining is the point. Names and dtypes must match exactly; **nullability
+is unioned**: a column is nullable in the result when any frame that carries rows
+declares it so, because a column with nulls can only be described by a nullable
+field. A zero-row frame contributes nothing, so an empty seed never widens a
+column.
+
+The union exists because `Arrow::RecordBatch.from_columns` infers a field's flag
+from the data: a chunk that happens to hold no nulls declares a non-null field
+even when another chunk of the same column has nulls. `Prism.from_batches` and
+`concat` therefore combine the flags instead of comparing them, and
+`DataFrame.new` accepts a *stricter* batch (non-null where the frame is nullable)
+by restamping it to the frame schema — the arrays are shared, nothing is copied.
+The opposite direction is refused with `column v: expected non-null, got
+nullable`, because a nullable batch may carry the nulls a non-null field promises
+it cannot. The result can never claim a non-null field that holds nulls, which is
+the whole point of checking; it simply no longer refuses a frame for being
+cautious about a column that carries none.
 
 ## Distinct
 

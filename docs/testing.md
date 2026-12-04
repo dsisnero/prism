@@ -48,6 +48,9 @@ matching spec file, even if it only holds shared helpers.
    column; incompatible dtypes raise `Prism::DtypeError`.
 6. **Chunking** — element-wise verbs preserve the chunk count; ordering verbs
    collapse to one batch (see [architecture.md](architecture.md#chunking)).
+   `spec/prism/chunk_matrix_spec.cr` is the oracle: every verb and every `Series`
+   answer must match the one-batch frame over three chunkings, including
+   zero-row chunks and two columns whose boundaries differ.
 
 ## Expressions
 
