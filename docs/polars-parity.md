@@ -284,6 +284,17 @@ the missing and unexpected columns), and rejects two fields of one name with
 `ignore` and `missing_columns`' `insert` (§17) — because dropping or inventing a
 column silently is the kind of convenience that hides a mismatch.
 
+**Schema metadata rides on the schema.** A Parquet read prefers the embedded
+`ARROW:schema` hint, as Polars does, so time zone, categorical/dictionary
+ordering and extension metadata come back as they were written; the frame also
+keeps the schema-level and field-level metadata maps, and
+`select`/`filter`/`with_column`/`drop`/`rename`/`cast`/`with_row_index` carry
+them. Prism has no index, so a pandas file's `pandas` key is surfaced on the
+schema rather than interpreted. Merges (`concat`, `hstack`, `join`, `group_by`)
+take the reference input's metadata instead of unioning it; Polars exposes no
+table-level metadata merge to copy, so the rule is the Arrow `Schema#project` /
+`Table::AddColumn` one.
+
 **Strings are bytes, and `matches` is the regex one.** `str_length` counts bytes
 (`str.len_bytes()`, not `len_chars`), `str_slice` offsets in bytes, and
 `str_contains` is literal while `matches` takes a pattern — Polars' `str.contains`

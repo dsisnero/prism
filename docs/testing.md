@@ -27,6 +27,7 @@ spec/prism/group_by_spec.cr
 spec/prism/join_spec.cr
 spec/prism/io/parquet_spec.cr
 spec/prism/io/csv_spec.cr
+spec/prism/schema_metadata_spec.cr
 spec/prism/lazy_spec.cr
 spec/prism/optimizer_spec.cr
 spec/prism/typed_schema_spec.cr

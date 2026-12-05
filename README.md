@@ -269,7 +269,9 @@ Prism.read_parquet("out.parquet", columns: ["id"], predicate: col("price") > 10.
 
 CSV carries no dtypes: inference reads numbers as `Float64`, `infer_rows: 0`
 reads every column as text, and a `schema:` keeps the dtype you wrote (say
-`Float32`). Parquet and IPC keep the schema; the Parquet reader decodes only the
+`Float32`). Parquet and IPC keep the schema — root and field metadata included:
+a file written here reads back with the same `ARROW:schema` keys, and files from
+pyarrow/Polars/DuckDB bring theirs in. The Parquet reader decodes only the
 projected columns and pushes the predicate into the reader as a row filter. A
 chunked frame's nullability is the union of its batches', so splitting a
 nullable column across files or batches cannot make the column lie.
@@ -332,7 +334,7 @@ snippet that stops working fails a spec.
 conditionals (`if_else`/`case_when`), set membership (`is_in`), vectorized
 grouped aggregation, a rewritten sort engine with a bounded window, and a
 [Polars mapping](docs/polars-parity.md). The API in this README is implemented,
-tested (945 examples plus opt-in compile and example suites) and measured.
+tested (953 examples plus opt-in compile and example suites) and measured.
 Deliberately out of scope: no index/row labels, no pivot/melt, no window
 functions, no SQL or string-expression parser, no multi-threaded engine, and no
 async/object store IO. Every Arrow dtype the library accepts materializes into a
