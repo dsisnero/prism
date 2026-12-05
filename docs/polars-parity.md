@@ -66,7 +66,7 @@ that is only Polars'.
 | Diff | `pl.col("x").diff(1)` | `col("x").diff(1)` |
 | Rank | `pl.col("x").rank()` | `col("x").rank` |
 | Fill nulls | `pl.col("x").fill_null(0)` | `col("x").fill_null(0)` (or the `df.fill_null(0)` verb) |
-| Fill by direction | `pl.col("x").fill_null(strategy="forward")` | `series.fill_null(strategy: :forward)`, `df.fill_null(strategy: :forward)` (no `Expr` form — see below) |
+| Fill by direction | `pl.col("x").fill_null(strategy="forward")` | `col("x").fill_null(strategy: :forward)`, `series.fill_null(strategy: :forward)`, `df.fill_null(strategy: :forward)` |
 | Null mask | `pl.col("x").is_null()` | `col("x").is_null` |
 | Cast | `pl.col("x").cast(pl.Int64)` | `col("x").cast(Arrow::DataType.int64)` (strict by default; `strict: false` nulls instead of raising; `overflowing: true` wraps like `wrap_numerical`) |
 | Negate | `~expr` / `.not()` | `.not` (Crystal's `!` cannot be overloaded) |
@@ -114,13 +114,14 @@ always used, "every column that can accept the value" — and the per-column for
 `Series#fill_null` and `Expr#fill_null` are strict, so a mistake still surfaces
 whenever you name the column.
 
-**`fill_null(strategy:)` is a column verb, not an expression.** Polars spells
-direction fill as `pl.Expr.fill_null(strategy="forward")`; Prism puts the keyword
-on `Series`, `DataFrame` and `LazyFrame` only. The reason is the carry: the value
-at row *n* depends on the nearest valid row on that side of the *whole column*,
-and Prism evaluates an expression one chunk at a time with no state to keep
-between chunks (expressions are values — plan principle 5). The `LazyFrame` form
-is a `Plan::FillNull` node for the same reason, and it is the only fill node the
+**`fill_null(strategy:)` has an expression form and three column verbs.** Polars
+spells direction fill as `pl.Expr.fill_null(strategy="forward")`; Prism accepts
+the same call on `Expr`, plus the keyword on `Series`, `DataFrame` and
+`LazyFrame`. The carry is the whole column's — the value at row *n* depends on
+the nearest valid row on that side — so the expression is a **column-level node**
+(`StrategyFill`), exactly like `shift` and `rank`: the verbs consolidate a
+chunked frame before evaluating it, and the value form stays element-wise. The
+`LazyFrame` form is a `Plan::FillNull` node, and it is the only fill node the
 optimizer will not push a limit below: `:backward` reads rows after the window.
 
 Four rules come from Arrow's `fill_null_forward`/`fill_null_backward` kernels
@@ -129,8 +130,9 @@ survives `:backward` (so dtypes and nullability are unchanged); the carry crosse
 batch boundaries; a column that holds no nulls is skipped without a kernel call;
 and a dtype with no kernel at the pin (list, struct, map, union, run-end-encoded,
 dictionary) raises `Prism::DtypeError` naming the column instead of leaving the
-holes silently in place. Polars' `limit:` argument on forward/backward fill is not
-modelled.
+holes silently in place. Capability is the kernel's, decided when the expression
+runs, so a widened kernel starts working with no Prism change. Polars' `limit:`
+argument on forward/backward fill is not modelled.
 
 **Duplicate column names are rejected, which is stricter than Polars in one
 place.** `rename` matches Polars (`DuplicateError` when the target name is taken),

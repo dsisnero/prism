@@ -59,7 +59,7 @@ refuses two sources for one name.
 
 - Crystal **1.22.2** or newer (`shard.yml` pins `>= 1.22.2`)
 - `shards`
-- `ameba` for lint, `rumdl` for Markdown lint (optional but used in review)
+- `ameba` for lint, `rumdl` for Markdown lint (a gate: `make docs-lint`)
 - A C toolchain for `snappy`, `brotli`, `zinc`, `flint` (Parquet compression)
 
 ## First run
@@ -176,7 +176,7 @@ Two symptoms:
 ## Releasing
 
 1. Run both opt-in suites: `PRISM_COMPILE_SPECS=1 PRISM_EXAMPLE_SPECS=1 make test`
-   (960 examples), plus `make lint` and `make format-check`.
+   (977 examples), plus `make lint`, `make docs-lint` and `make format-check`.
 2. Move `CHANGELOG.md`'s `Unreleased` entries under the new version heading and
    refresh the **Where we are** block in `plans/plan.md`.
 3. Bump the version in `shard.yml` and `Prism::VERSION` (`src/prism.cr`) — a

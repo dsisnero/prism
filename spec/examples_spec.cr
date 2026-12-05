@@ -22,6 +22,44 @@ private EXAMPLE_OUTPUT = {
     "predicate rows: 3",
     "projection: [region, qty]",
   ],
+  "expressions" => [
+    "select rows: 3",
+    "with_columns names: a,b,name,total,label",
+    "cast dtype: Float64",
+    "string prefixes: [\"alp\", \"bet\", \"gam\"]",
+  ],
+  "missing_data" => [
+    "chunks: 3",
+    "is_null: [true, false, true, true, false, true]",
+    "fill forward: [nil, 10, 10, 10, 50, 50]",
+    "fill backward: [10, 10, 50, 50, 50, nil]",
+    "lazy values: [50, 50]",
+  ],
+  "aggregation" => [
+    "grouped regions: [\"west\", \"east\"]",
+    "grouped qty: [9, 6]",
+    "sorted regions: [\"east\", \"west\"]",
+    "null keys dropped: [4]",
+  ],
+  "joins" => [
+    "inner rows: 3",
+    "left rows: 4",
+    "semi rows: 2",
+    "concat nullable: true",
+    "hstack names: id,name,score",
+  ],
+  "lazy" => [
+    "lazy pending: true",
+    "predicate: gt(col:price,lit:15.0)",
+    "collected qty: [5, 4]",
+    "window predicate on the scan: false",
+  ],
+  "time_series" => [
+    "chunks: 2",
+    "at decodes to: Time",
+    "rank: [2, 3, 1, 4]",
+    "moving average: [nil, 11.0, 10.5, 12.0]",
+  ],
   "interop" => [
     "columns: reading, label",
     "Arrow.array dtype: Int64",
@@ -44,7 +82,9 @@ if ENV["PRISM_EXAMPLE_SPECS"]?
   describe "examples" do
     it "keeps every example in examples/" do
       Dir.exists?("examples").should be_true
-      Dir.glob("examples/*.cr").size.should be >= 4
+      # One per Polars user-guide chapter Prism covers, the README quickstart,
+      # the Parquet deep dive, the interop recipes and the interactive viewer.
+      Dir.glob("examples/*.cr").size.should be >= 10
     end
 
     EXAMPLE_OUTPUT.each do |name, markers|

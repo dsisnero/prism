@@ -11,7 +11,16 @@ exclude = [
     "spec",
     "CHANGELOG.md",
     "LICENSE.md",
+    # Append-only records: the changelog and the upstream reports keep what was
+    # filed at the time, headings and long lines included.
+    "shard_issues",
 ]
 
 # Respect .gitignore files when scanning directories (default: true)
 respect-gitignore = true
+
+# Fenced output cannot be re-wrapped without changing what it shows (benchmark
+# rows, printed errors, `explain` output), so only prose, headings and lists are
+# held to the 80-column rule. Tables are already exempt in rumdl's defaults.
+[MD013]
+code-blocks = false

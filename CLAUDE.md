@@ -1,9 +1,9 @@
 # Prism
 
 > **How to resume:** read [`plans/plan.md`](plans/plan.md) and use its **Where
-> we are** block (current focus + ordered "Next up"), then run `make lint` and
-> `make test`. Details: [docs/resuming.md](docs/resuming.md). Do not re-derive
-> state from git history.
+> we are** block (current focus + ordered "Next up"), then run `make lint`,
+> `make docs-lint` and `make test`. Details: [docs/resuming.md](docs/resuming.md).
+> Do not re-derive state from git history.
 
 `Prism` (v0.2.0) is a Crystal DataFrame library built on
 [`dsisnero/arrow-cr`](https://github.com/dsisnero/arrow-cr) (Apache Arrow) and
@@ -24,8 +24,9 @@ make install   # shards install
 make update    # shards update
 make format    # crystal tool format src spec bench examples
 make lint      # ameba src spec bench examples
+make docs-lint # rumdl check . (README, CLAUDE.md, docs/, plans/)
 make test      # crystal spec
-make examples  # run examples/quickstart.cr, parquet.cr and interop.cr
+make examples  # run every example except the interactive viewer
 make bench     # crystal run --release bench/main.cr
 make docs      # crystal docs -o api
 make clean     # remove temp/, api/, .crystal-cache
@@ -93,7 +94,8 @@ At the start of every session:
    focus and the ordered "Next up" list. Do not re-derive state from git
    history.
 2. Skim `git log --oneline -10` and `git status` to confirm the working tree.
-3. Run `make lint` and `make test` to confirm a clean baseline.
+3. Run `make lint`, `make docs-lint` and `make test` to confirm a clean
+   baseline.
 
 See [docs/resuming.md](docs/resuming.md) for the full checklist.
 
@@ -113,7 +115,7 @@ must be committed as **one** atomic commit before starting the next feature:
 
 1. the public API is implemented and documented in code comments;
 2. specs cover the happy path, null handling, dtype behaviour, and error paths;
-3. gates pass: `make lint` and `make test`;
+3. gates pass: `make lint`, `make docs-lint` and `make test`;
 4. the phase checklist and the **Where we are** block in `plans/plan.md` are
    updated;
 5. any intentional divergence from Arrow/Parquet semantics is documented;
@@ -130,5 +132,5 @@ feat: group_by with multi-key aggregation
 
 - add Prism::GroupBy and Prism::Agg (Phase 4)
 - group via lexsort -> take -> partition; null keys first
-- gates: make lint + make test green
+- gates: make lint + docs-lint + test green
 ```

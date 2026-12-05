@@ -313,12 +313,30 @@ table and caveats: [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Examples
 
-Runnable versions of the snippets above live in [`examples/`](examples/):
+Runnable versions of the snippets above live in [`examples/`](examples/). Six of
+them follow the [Polars user guide](https://docs.pola.rs/user-guide/) chapter by
+chapter — the same operations, spelled the Prism way — so a reader coming from
+Polars has a file to diff against:
+
+| Polars user guide | Prism example |
+| --- | --- |
+| Getting started | [`quickstart.cr`](examples/quickstart.cr) |
+| Expressions: basic operations, expansion, casting, strings | [`expressions.cr`](examples/expressions.cr) |
+| Expressions: missing data | [`missing_data.cr`](examples/missing_data.cr) |
+| Expressions: aggregation | [`aggregation.cr`](examples/aggregation.cr) |
+| Transformations: joins, concatenation | [`joins.cr`](examples/joins.cr) |
+| Transformations: time series | [`time_series.cr`](examples/time_series.cr) |
+| Lazy API: using, optimizations, query plan | [`lazy.cr`](examples/lazy.cr) |
+| I/O: Parquet | [`parquet.cr`](examples/parquet.cr) |
+
+[`interop.cr`](examples/interop.cr) collects the Arrow/IO recipes from
+[docs/arrow-interop.md](docs/arrow-interop.md), and
+[`viewer.cr`](examples/viewer.cr) is the interactive table browser.
 
 ```bash
-make examples                        # runs all three; prints tables
+make examples                        # every example except the viewer
 crystal run examples/quickstart.cr   # in-memory: expressions, group_by, join
-crystal run examples/parquet.cr      # write/read, projection + predicate pushdown
+crystal run examples/lazy.cr         # a lazy pipeline and its optimized plan
 crystal run examples/interop.cr      # Arrow arrays, CSV, IPC, Parquet, IO recipes
 crystal run examples/viewer.cr       # interactive table browser; `q` quits
 ```
@@ -334,7 +352,7 @@ snippet that stops working fails a spec.
 conditionals (`if_else`/`case_when`), set membership (`is_in`), vectorized
 grouped aggregation, a rewritten sort engine with a bounded window, and a
 [Polars mapping](docs/polars-parity.md). The API in this README is implemented,
-tested (953 examples plus opt-in compile and example suites) and measured.
+tested (964 examples plus opt-in compile and example suites) and measured.
 Deliberately out of scope: no index/row labels, no pivot/melt, no window
 functions, no SQL or string-expression parser, no multi-threaded engine, and no
 async/object store IO. Every Arrow dtype the library accepts materializes into a
@@ -349,7 +367,8 @@ the phase that would close it.
    item from the deferred table).
 2. Follow [`docs/pr-workflow.md`](docs/pr-workflow.md): one feature, one atomic
    commit, gates green.
-3. `make lint && make test` before opening a pull request; `make examples` and
+3. `make lint && make docs-lint && make test` before opening a pull request;
+   `make examples` and
    `make bench` if you touched those paths.
 
 ## Acknowledgements

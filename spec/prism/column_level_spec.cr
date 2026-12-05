@@ -265,3 +265,178 @@ describe "column-level expressions on a chunked frame" do
     plan.should_not contain("Filter")
   end
 end
+
+# The pre-rewrite lineage had a separate window-chunk spec. Its unique cases —
+# nested windows, predicates over a strategy fill, and the seeded references —
+# live here now, next to the nodes they exercise; the rest duplicated this file.
+
+private def windowed_batch : Arrow::RecordBatch
+  Arrow::RecordBatch.from_columns({
+    "n" => Arrow::Int64Array.from_values([1_i64, 2_i64, 3_i64, 4_i64, 5_i64, 6_i64]),
+  })
+end
+
+# Cuts the batch into chunks of the given lengths, so a boundary can sit exactly
+# where a window has to cross it.
+private def split_window(batch : Arrow::RecordBatch, lengths : Enumerable(Int32)) : Prism::DataFrame
+  batches = [] of Arrow::RecordBatch
+  offset = 0
+  lengths.each do |length|
+    batches << batch.slice(offset, length)
+    offset += length
+  end
+  batches << batch.slice(offset, batch.num_rows - offset) if offset < batch.num_rows
+  Prism.from_batches(batches)
+end
+
+private def windowed_frame : Prism::DataFrame
+  split_window(windowed_batch, {2, 2, 2})
+end
+
+private def gap_batch : Arrow::RecordBatch
+  Arrow::RecordBatch.from_columns({
+    "n" => Arrow::Int64Array.from_nullable([nil, 1_i64, nil, nil, 5_i64, nil]),
+  })
+end
+
+describe "strategy fill as a column-level expression" do
+  it "carries across the chunk boundary" do
+    frame = split_window(gap_batch, {2, 2, 2})
+
+    frame.with_column("f", col("n").fill_null(strategy: :forward))["f"].to_a
+      .should eq([nil, 1_i64, 1_i64, 1_i64, 5_i64, 5_i64])
+    frame.with_column("b", col("n").fill_null(strategy: :backward))["b"].to_a
+      .should eq([1_i64, 1_i64, 5_i64, 5_i64, 5_i64, nil])
+  end
+
+  it "fills a computed operand and keeps two strategies apart" do
+    frame = split_window(gap_batch, {2, 2, 2})
+
+    filled = frame.select(
+      (col("n") * lit(2_i64)).fill_null(strategy: :forward).alias("forward"),
+      (col("n") * lit(2_i64)).fill_null(strategy: :backward).alias("backward"),
+    )
+
+    filled["forward"].to_a.should eq([nil, 2_i64, 2_i64, 2_i64, 10_i64, 10_i64])
+    filled["backward"].to_a.should eq([2_i64, 2_i64, 10_i64, 10_i64, 10_i64, nil])
+  end
+
+  it "fills inside a filter's predicate without changing the rows' values" do
+    batch = Arrow::RecordBatch.from_columns({
+      "n" => Arrow::Int64Array.from_nullable([nil, 2_i64, nil, 4_i64]),
+    })
+    frame = split_window(batch, {2, 2})
+
+    kept = frame.filter(col("n").fill_null(strategy: :forward) > lit(1_i64))
+
+    # Row 2's `n` is still null; only the predicate saw the filled value.
+    kept["n"].to_a.should eq([2_i64, nil, 4_i64])
+  end
+
+  it "keeps the operand's dtype and nullability" do
+    frame = windowed_frame
+    field = Prism.output_field(col("n").fill_null(strategy: :forward), "f", frame.schema)
+
+    field.data_type.should eq(Arrow::DataType.int64)
+    field.nullable?.should eq(frame.schema.field_with_name("n").nullable?)
+  end
+
+  it "names a column the kernel cannot fill" do
+    frame = Prism.from_columns({
+      "l" => Arrow::ListArray.from_iter_primitive(Int64, [[1_i64], nil]).as(Arrow::ArrayBase),
+    })
+
+    expect_raises(Prism::DtypeError, /"l"/) do
+      frame.with_column("f", col("l").fill_null(strategy: :forward))["f"].to_a
+    end
+  end
+end
+
+describe "windows over windowed expressions" do
+  it "shifts a shift in the opposite direction" do
+    windowed_frame.with_column("w", col("n").shift(1).shift(-1))["w"].to_a
+      .should eq([1_i64, 2_i64, 3_i64, 4_i64, 5_i64, nil])
+  end
+
+  it "fills a shift and a diff" do
+    windowed_frame.with_column("w", col("n").shift(1).fill_null(strategy: :backward))["w"].to_a
+      .should eq([1_i64, 1_i64, 2_i64, 3_i64, 4_i64, 5_i64])
+
+    windowed_frame.with_column("w", col("n").diff.fill_null(strategy: :forward))["w"].to_a
+      .should eq([nil, 1_i64, 1_i64, 1_i64, 1_i64, 1_i64])
+  end
+
+  it "shifts a computed operand backwards" do
+    windowed_frame.with_column("w", (col("n") * lit(10_i64)).shift(-1))["w"].to_a
+      .should eq([20_i64, 30_i64, 40_i64, 50_i64, 60_i64, nil])
+  end
+end
+
+# The references the windows are checked against: one row at a time, over the
+# whole column, with no notion of a chunk.
+private def reference_shift(source : Array(Prism::Value), offset : Int32) : Array(Prism::Value)
+  size = source.size
+  Array(Prism::Value).new(size) do |index|
+    from = index - offset
+    from >= 0 && from < size ? source[from] : nil
+  end
+end
+
+private def seeded_frame(values : Array(Int64?), rng : Random) : Prism::DataFrame
+  batch = Arrow::RecordBatch.from_columns({"n" => Arrow::Int64Array.from_nullable(values)})
+  return Prism.from_arrow(batch) if values.size < 2
+
+  cuts = [] of Int32
+  remaining = values.size
+  while remaining > 0
+    take = 1 + rng.rand(Math.min(remaining, 3))
+    cuts << take
+    remaining -= take
+  end
+  split_window(batch, cuts)
+end
+
+describe "seeded windows" do
+  it "shift matches a row-at-a-time reference, whatever the chunking" do
+    rng = Random.new(41)
+
+    50.times do
+      size = 1 + rng.rand(10)
+      source = Array(Int64?).new(size) { rng.rand(4) == 0 ? nil : rng.rand(-20..20).to_i64 }
+      frame = seeded_frame(source, rng)
+      extracted = frame["n"].to_a
+
+      (-3..3).each do |offset|
+        expected = reference_shift(extracted, offset)
+        frame.with_column("w", col("n").shift(offset))["w"].to_a
+          .should eq(expected), "shift(#{offset}) over #{size} rows"
+      end
+    end
+  end
+
+  it "rank matches the single-chunk answer, whatever the chunking" do
+    rng = Random.new(42)
+
+    50.times do
+      size = 1 + rng.rand(10)
+      source = Array(Int64?).new(size) { rng.rand(4) == 0 ? nil : rng.rand(-10..10).to_i64 }
+      batch = Arrow::RecordBatch.from_columns({"n" => Arrow::Int64Array.from_nullable(source)})
+
+      cuts = [] of Int32
+      remaining = size
+      while remaining > 0
+        take = 1 + rng.rand(Math.min(remaining, 3))
+        cuts << take
+        remaining -= take
+      end
+
+      single = Prism.from_arrow(batch)
+      chunked = split_window(batch, cuts)
+
+      [col("n").rank, col("n").rank(descending: true)].each do |expression|
+        expected = single.with_column("r", expression)["r"].to_a
+        chunked.with_column("r", expression)["r"].to_a.should eq(expected), "rank over #{size} rows"
+      end
+    end
+  end
+end

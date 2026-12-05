@@ -89,6 +89,17 @@ describe "Series comparison matrix" do
     end
   end
 
+  it "names the column when a literal has no common dtype" do
+    series = string_series(["a", "b"])
+
+    # The literal path goes through `Coerce.with_literal`, which cannot see the
+    # column, so `Series#compare` adds the name (the same rule the pair path
+    # follows).
+    expect_raises(Prism::DtypeError, /"v".*Utf8.*Int64|"v".*Int64.*Utf8/) do
+      series > 1_i64
+    end
+  end
+
   it "compares floats by Arrow's total order and says so" do
     # The comparison kernels are arrow-rs': IEEE total order. So NaN equals NaN
     # and -0.0 does not equal 0.0 — the opposite of IEEE `==` and of Polars, and

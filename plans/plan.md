@@ -22,17 +22,17 @@ implicit.
 
 *Updated 2026-12-05.*
 
-**Start here:** `git status` (must be clean), then `make lint && make test`
-(953 examples, ~30 s warm). The table below is the only place that tracks status;
-do not re-derive it from `git log`.
+**Start here:** `git status` (must be clean), then `make lint`, `make docs-lint`
+and `make test` (964 examples, ~30 s warm). The table below is the only place
+that tracks status; do not re-derive it from `git log`.
 
-**Current focus:** none — Phases 0–67 are closed and nothing is queued. The next
+**Current focus:** none — Phases 0–68 are closed and nothing is queued. The next
 unit of work is a new phase chosen from item 3 (the next probe below).
 
 **State:** `0.2.0` is released — tagged `v0.2.0` on 2026-11-03, re-pointed the
 same day at the commit that carries Phase 26 (`is_in`,
 `read_csv(infer_rows: 0)`) because those closed two gaps a consumer was tracking
-and the tag had not left the machine. Everything since is **Phases 27–67**, on
+and the tag had not left the machine. Everything since is **Phases 27–68**, on
 `main` and unreleased: the oracles and fixes for the sort engine, `concat`,
 unique names, `fill_null`, nullability and casts, the IO round trip and option
 matrix, the expression layer over `arrow-cr`'s kernels, the `Series` verbs and
@@ -43,8 +43,10 @@ error-context matrix, the CSV reader/inference fixes, the `Series` comparison an
 `group_by` key matrices, the `Values` materialization and Arrow round-trip
 matrices, the lazy plan matrix, the expression dtype matrix, the chunk boundary
 matrix (with the nullability union that makes chunked frames buildable), the
-Arrow/IO guide that ports the dependencies' own examples, and the Parquet schema
-metadata round trip (Phase 67). The phase table below is the record; no phase is
+Arrow/IO guide that ports the dependencies' own examples, the Parquet schema
+metadata round trip (Phase 67), and the reconciliation with the pre-rewrite
+`main` (Phase 68: the six Polars-chapter examples, `make docs-lint`, and
+`Expr#fill_null(strategy:)`). The phase table below is the record; no phase is
 open.
 
 **Dependencies verified against:** `arrow-cr` `4cea6a1` (bumped 2026-11-06 by a
@@ -138,10 +140,10 @@ ranges it produces are exactly what lets one pass reduce every group (§14). A
 hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
-**Gates:** `make lint` + `make test` green, **945 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**955**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the five example specs (**958**, ~1 min); with both
-set the suite is **960**. Run both before a release.
+**Gates:** `make lint` + `make docs-lint` + `make test` green, **964 examples**.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**966**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the eleven example specs (**975**, ~2 min); with both
+set the suite is **977**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -154,8 +156,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–67 follow
-them, the last being the Parquet schema metadata round trip (Phase 67).
+round-trip oracle and `2220ccf` the status-block record; phases 33–68 follow
+them, the last being the reconciliation with the pre-rewrite `main` (Phase 68).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -238,6 +240,7 @@ so a new feature starts from a clean tree.
 | 65 | Chunk boundary matrix: one batch and many agree; nullability is a bound, so stacking batches and frames unions it | **done** |
 | 66 | The dependencies' examples, ported: an Arrow/IO guide, a runnable interop example, and the README refreshed | **done** |
 | 67 | Parquet schema metadata round trip: the footer's `ARROW:schema` keys and schema-level metadata reach the frame, and the verbs that preserve a table keep them | **done** |
+| 68 | Reconciliation with the pre-rewrite `main`: the Polars-chapter examples, `make docs-lint`, `Expr#fill_null(strategy:)`, and the remote oracle cases folded into one matrix each | **done** |
 
 ---
 
@@ -447,8 +450,8 @@ compiled variants, and scalars still broadcast inside Arrow.
 
 #### C16. `Field#with_*` return copies, and `with_schema` only adds fields
 
-`Field#with_name`, `with_data_type`, `with_nullable` and `with_metadata` return a
-copy and leave the receiver alone (verified against `arrow-cr` `064ece4`; the
+`Field#with_name`, `with_data_type`, `with_nullable` and `with_metadata` return
+a copy and leave the receiver alone (verified against `arrow-cr` `064ece4`; the
 earlier note that they mutate was wrong and Prism's `field.copy.with_name(...)`
 was belt-and-braces — the copy was dropped in the `064ece4` bump). Only the two
 in-place spellings mutate: `metadata_mut` hands out the metadata, and
@@ -2346,8 +2349,8 @@ is a *safe* cast, so `"abc"`, `300` into `Int8` and `NaN` into `Int64` became nu
 while `DataFrame#cast` kept the input field's non-null flag. The second is the same
 bug one layer up — `cast` and the frame-wide `fill_null` were spelled as a `Select`
 of computed expressions, and `Select` declared every computed column nullable while
-the eager verbs preserved the input field. `concat` (Phase 28) then refused the two
-halves of one pipeline.
+the eager verbs preserved the input field. `concat` (Phase 28) then refused the
+two halves of one pipeline.
 
 - [x] `Expr#nullable?(schema)` — total, like `dtype`, and the only place the
       question is answered: `Col` reports its field, `Lit` is null only for `nil`,
@@ -2375,8 +2378,8 @@ halves of one pipeline.
 **Acceptance:** `spec/prism/nullability_spec.cr` pins the rule node by node, the
 eager/plan agreement per verb, the invariant that a declared non-null column holds
 no nulls, the four ways a lossy cast raises (verb, plan, expression, `Series`, plus
-the narrowing case), the legal neighbours (a column that holds nulls casts fine when
-every value fits; casting to the same dtype is a no-op), and both `concat`
+the narrowing case), the legal neighbours (a column that holds nulls casts fine
+when every value fits; casting to the same dtype is a no-op), and both `concat`
 compositions that used to fail. `property_spec.cr` adds the invariant as an oracle
 over six seeds — every pipeline's declared non-null fields are checked against the
 values, eagerly and after `collect`, and the two schemas are compared. Suite: 580
@@ -2460,8 +2463,8 @@ write_csv(f64 None, then 100 empty)   -> read_csv: Null column, the 101st row's 
       existing one. `arrow-cr` raised `Csv error: Nested type List(Int64) is not
       supported in CSV` (no column) for nested values and silently wrote hex for
       bytes
-- [x] CSV inference never returns a `Null` column: a window that holds no value for
-      a column falls back to `Utf8`, so a value after the window is read rather
+- [x] CSV inference never returns a `Null` column: a window that holds no value
+      for a column falls back to `Utf8`, so a value after the window is read rather
       than dropped, and a header-only file reads as strings instead of `Null`
 - [x] the exact schema round-trip is pinned for every dtype the reader can parse
       (numbers, boolean, strings, dates, times, timestamps, decimal, null,
@@ -2527,8 +2530,8 @@ all-Utf8 one (bar: 2x). See
 - **The refusal belongs before the side effect.** `write_csv(path, frame)` opened
   the file before validating, so a refusal truncated an existing file. Validating
   in both overloads costs one schema walk and makes the error free of consequences.
-- **Inference is a guess; it must never be a guess that discards data.** `Null` is
-  the only dtype that can represent "I saw nothing" and also the only one that
+- **Inference is a guess; it must never be a guess that discards data.** `Null`
+  is the only dtype that can represent "I saw nothing" and also the only one that
   silently eats every later value, which is why it is the one inference result
   Prism overrides. Polars reached the same conclusion from the other direction
   (`DataType::String` for an empty window).
@@ -2614,8 +2617,8 @@ A Crystal typed splat (`*keys : String | Symbol`) requires at least one
 argument — it is not the "zero or more" of an untyped splat — so the eager verbs
 carry a separate no-argument overload and the lazy ones had never grown one.
 
-- [x] `LazyFrame#distinct` with no arguments plans `Distinct` over every column of
-      the input schema, exactly as the eager verb dedupes every column
+- [x] `LazyFrame#distinct` with no arguments plans `Distinct` over every column
+      of the input schema, exactly as the eager verb dedupes every column
 - [x] `LazyFrame#drop_nulls` with no arguments plans the same all-column
       `is_not_null` conjunction; the named form goes through one private
       `drop_nulls_on` so the two cannot diverge
@@ -2672,8 +2675,8 @@ to build with `no parameter named 'strict'`.
       nulls simply appear
 
 **Acceptance:** `spec/prism/cast_strict_spec.cr` pins the nulling on the dirty
-column, the narrowing case, the nullable field whether or not the chunk contains a
-failure, the frame-wide form on a mixed frame, the expression/plan/lazy/`Series`
+column, the narrowing case, the nullable field whether or not the chunk contains
+a failure, the frame-wide form on a mixed frame, the expression/plan/lazy/`Series`
 spellings, the both-modes schema difference, and the CSE identity. Suite: 616
 examples (621 with the compile and example specs).
 
@@ -2685,8 +2688,8 @@ numeric pairs the kernel covers.
 
 **Notes carried forward:**
 
-- **An opt-out has to change the schema, not just the values.** The whole point of
-  Phase 31's rule is that a field's flag is a promise; a cast that can invent
+- **An opt-out has to change the schema, not just the values.** The whole point
+  of Phase 31's rule is that a field's flag is a promise; a cast that can invent
   nulls cannot keep a non-null promise, so `nullable?` is true for it and the
   frame, the plan and `concat` all see that. Had it kept the operand's flag, the
   first failed value would have reproduced Phase 31's original crash from the
@@ -2767,8 +2770,8 @@ col("n").shift(1)                   -> undefined method 'shift' for Prism::Col
 
 - [x] one new file of nodes (`src/prism/expression/kernel_nodes.cr`) — `StrLength`,
       `StrPredicate` (contains / starts-with / ends-with), `StrSlice`,
-      `RegexMatch`, `TemporalPart`, `Shift`, `Rank` — each forwarding one chunk to
-      one `Arrow.*` kernel, with `dtype` and `nullable?` so a plan can be typed
+      `RegexMatch`, `TemporalPart`, `Shift`, `Rank` — each forwarding one chunk
+      to one `Arrow.*` kernel, with `dtype` and `nullable?` so a plan can be typed
       before any data is read. No node loops over rows
 - [x] `str_length` reports the kernel's own width (Int32, Int64 for the large
       variants) and counts **bytes**, which is what `str_slice` offsets into;
@@ -2802,8 +2805,8 @@ examples (645 with the compile and example specs).
 - **Check the dependency before writing the wrapper.** The instinct after the
   Polars survey was "wait for arrow-cr to port `arrow-string`/`arrow-arith`"; a
   five-minute inventory showed the string predicates, length, slice, regex,
-  date parts, `shift` and `rank` were already there. The genuinely missing list is
-  much smaller than the plan's table implied, and it is now written down
+  date parts, `shift` and `rank` were already there. The genuinely missing list
+  is much smaller than the plan's table implied, and it is now written down
   accurately.
 - **Compose before you add.** `diff` is `self - shift(n)` on existing nodes, and
   `matches` is `regexp_is_match_scalar`; the only new *kernel* needed here was
@@ -2851,8 +2854,8 @@ the compile and example specs).
 
 **Notes carried forward:**
 
-- **Characterization tests are the red state for a refactor.** The new API gave a
-  compile error to drive; a performance change cannot, so the statistics contract
+- **Characterization tests are the red state for a refactor.** The new API gave
+  a compile error to drive; a performance change cannot, so the statistics contract
   went in *before* the kernel and had to stay green through it. Both are in the
   same commit because the phase is one story — "stop hand-rolling what the
   dependency now ships" — and the measurement is what justifies the change.
@@ -2889,8 +2892,11 @@ So the surface is:
   optimizer refuses to push a limit below it: `:backward` reads rows past the
   window.
 
-`Expr#fill_null` keeps only the value form, and the reason is in
-[docs/polars-parity.md](../docs/polars-parity.md) so a Polars user finds it.
+`Expr#fill_null` kept only the value form at the time, and the reason was in
+[docs/polars-parity.md](../docs/polars-parity.md) so a Polars user found it.
+Phase 68 added the expression form once the column-level machinery existed: it is
+a `StrategyFill` node, consolidated like `shift`/`rank`, so the carry still
+crosses chunk boundaries.
 
 **The dtype gate.** The kernel registers numerics, temporals, booleans, the
 binary/string families, `Null` and decimals; list, struct, map, union,
@@ -2917,10 +2923,11 @@ of the four — ≈3x per column. The gap is the kernel's per-row
 `{source, slot}` mapping plus one `MutableArrayData#try_extend` per slot.
 Two restructurings were measured on a single 1e6-row `Int64` column (43 ms, against
 8.5 ms for a naive Crystal loop) before deciding not to report it upstream: gather
-indices + one `Arrow.take` came out at 54.5 ms, and coalescing contiguous runs into
-one `try_extend` per run at 32.7 ms (1.6x). Neither reaches the hand loop — the
-generic `MutableArrayData` path dominates — so the numbers are recorded instead. A
-naive loop is *not* the alternative: it would materialize per row and break §14.
+indices + one `Arrow.take` came out at 54.5 ms, and coalescing contiguous runs
+into one `try_extend` per run at 32.7 ms (1.6x). Neither reaches the hand loop —
+the generic `MutableArrayData` path dominates — so the numbers are recorded
+instead. A naive loop is *not* the alternative: it would materialize per row and
+break §14.
 
 **Acceptance:** `spec/prism/fill_strategy_spec.cr` pins both directions on the
 edges, the carry across chunk boundaries (including an empty chunk between two
@@ -4256,7 +4263,7 @@ which layer owns what.
 
 **Acceptance:** `PRISM_EXAMPLE_SPECS=1 crystal spec spec/examples_spec.cr` — 5
 specs, 0 failures; with `PRISM_COMPILE_SPECS=1` as well the suite is **952
-examples** at the time (960 after Phase 67's eight). Every snippet in the new
+examples** at the time (977 after Phases 67–68). Every snippet in the new
 page is either in the example or marked as staying upstream.
 
 **Notes carried forward:**
@@ -4288,7 +4295,7 @@ field-level metadata and `PARQUET:field_id` survived.
 | DuckDB | ignored for typing | exposed raw via `parquet_key_value_metadata` | none; `read_parquet(schema=…)` coerces against the supplied types |
 | Spark | ignored; Spark reads its own `org.apache.spark.sql.parquet.row.metadata` key, falling back to the physical schema | its own key only | `mergeSchema`/field IDs operate on Spark schema vs `MessageType` |
 
-**Decisions**
+#### Decisions
 
 - **Carry the builder's schema, not the reader's.** After the projection, the
   frame schema is `reader.schema.with_metadata(builder.schema.metadata)`; the
@@ -4354,6 +4361,78 @@ and eager/lazy agreement.
   carries the key as schema metadata and lets the pandas/pyarrow writer decide;
   restoring the index is `use_pandas_metadata`'s job on the reader that owns the
   index concept.
+
+### Phase 68 — reconciliation with the pre-rewrite `main` (done)
+
+The remote `main` this checkout was pushed to had stopped at Phase 49 while the
+local line had gone to Phase 67, both descending from the same Phase 38 commit.
+The two had implemented Phases 39–49 independently: same features, different
+commits and file layout. Neither side could be fast-forwarded without losing
+work, so this phase merged `origin/main` into a `reconcile/main` branch, kept the
+newer local implementation where the two disagreed, and ported what the remote
+line had and this one did not.
+
+#### What came over, and what did not
+
+- **Kept from the remote line:** the six Polars-user-guide examples
+  (`examples/expressions.cr`, `missing_data.cr`, `aggregation.cr`, `joins.cr`,
+  `time_series.cr`, `lazy.cr`) and their marker table in
+  `spec/examples_spec.cr`; the `make docs-lint` gate (`rumdl check .`,
+  `.rumdl.toml` exemptions for fenced output and `shard_issues/`) and its
+  mentions in `CLAUDE.md`/`AGENTS.md`; the remote `Makefile`'s examples loop.
+- **Merged into existing oracles rather than kept as duplicate files:** the
+  remote `window_chunks_spec.cr`'s unique cases — nested windows, predicates
+  over a strategy fill, and the seeded row-at-a-time shift/rank references —
+  moved into `spec/prism/column_level_spec.cr`; the literal-versus-column
+  error-context case moved into `series_compare_spec.cr`.
+- **Local kept:** the code for every Phase 39–67 feature (the local line is the
+  newer, larger implementation: 964 examples against the remote's 778), the
+  plans, docs and changelog, and the Parquet schema-metadata work from Phase 67.
+- **Dropped:** the remote `fill_null_strategy_spec.cr`, `series_ops_spec.cr`
+  and `window_chunks_spec.cr` as files; each duplicated a local oracle under a
+  different name, and the unique cases were ported (above).
+
+**One feature was reconciled rather than dropped.** The remote line had
+`Expr#fill_null(strategy:)`; this line had kept the keyword on `Series`,
+`DataFrame` and `LazyFrame` only, because at the time an expression saw one
+chunk. Phase 40's column-level machinery (`Expr#column_level?`, the same one
+`shift`/`diff`/`rank` use) removed that obstacle, and Polars exposes the
+expression form. So `Expr#fill_null(strategy:)` is now a `StrategyFill` node:
+column-level, consolidated by the verbs, carry across batch boundaries, same
+kernel and the same "no capability list" rule as the frame verb. The remote
+spec's one expectation that had to change is the capability error: it fires when
+the expression runs, not when it is typed, because the kernel owns the answer.
+
+**A real bug the merge surfaced.** The remote `series_ops_spec.cr` expected
+`series > 1_i64` on a string column to name the column; `Series#compare` wrapped
+the pair path in the column name but not the literal path, so the error was a
+bare `cannot combine Utf8 and Int64`. The literal path now names the column too
+(`series_compare_spec.cr` pins it) — the remote spec was doing its job.
+
+**Verification.** The six ported examples run against this API unchanged (they
+use the frame verbs). The merged tree passes the gates below, and the
+Phase 67 cross-implementation check (pyarrow, Polars, DuckDB) was re-run on it:
+Prism → pyarrow keeps root/field metadata, pyarrow → Prism restores timezone,
+dictionary and metadata, Polars' categorical ordering survives, DuckDB
+`KV_METADATA` pairs surface, and each vendor reads Prism's file back.
+
+**Acceptance:** `make format-check`; `make lint` (59 files, 0 failures);
+`make docs-lint` (12 files, 0 issues); `make test` (964 examples, 0 failures);
+`PRISM_EXAMPLE_SPECS=1` runs the nine examples; `make examples` runs every
+non-viewer file. The merge commit has both `5bb58cb` and `ea44877` as ancestors,
+so `main` fast-forwards.
+
+**Notes carried forward:**
+
+- **A rewritten history is not an orphan.** Both lines implemented the same
+  phases; the merge is only tractable because each side kept an oracle for its
+  surface. Compare feature tables and spec names, not commit subjects.
+- **Duplicate specs are a cost, not a trophy.** Three remote spec files were
+  folded into one existing oracle each; keeping both copies would have doubled
+  the maintenance for the same assertions.
+- **`Expr#fill_null(strategy:)` is column-level.** Any new window node belongs
+  in `column_level_spec.cr`, and the optimizer must keep refusing to push a
+  limit below it (`:backward` reads past the window).
 
 ## 13. Testing strategy
 

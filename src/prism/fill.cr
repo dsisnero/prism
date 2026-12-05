@@ -7,16 +7,14 @@ module Prism
   # `Backward`, and the carry crosses chunk boundaries — a null at the start of
   # the second batch borrows from the last valid row of the first.
   #
-  # **This is a column verb, not an expression.** Unlike the value forms of
-  # `fill_null`, the result at row *n* depends on every earlier row of the
-  # whole column, not on the chunk that row happens to live in. Expression
-  # nodes evaluate one chunk at a time and expressions are pure values
-  # (principle 5), so an `Expr` cannot carry the last valid value between
-  # chunks without becoming stateful. The surfaces that see a column as a
-  # column take the keyword instead: `Series#fill_null`,
-  # `DataFrame#fill_null` and `LazyFrame#fill_null` (via `Plan::FillNull`).
-  # `Expr#fill_null` keeps only the value form. See
-  # [docs/polars-parity.md](../../docs/polars-parity.md).
+  # **The column verbs and the expression share one kernel rule.** The result at
+  # row *n* depends on every earlier row of the whole column, so the surface
+  # that sees a column as a column takes the keyword directly:
+  # `Series#fill_null`, `DataFrame#fill_null` and `LazyFrame#fill_null` (via
+  # `Plan::FillNull`). The expression form, `Expr#fill_null(strategy:)`, is a
+  # column-level node (`StrategyFill`): the verbs consolidate a chunked frame
+  # before evaluating it, exactly as they do for `shift`/`rank`, so the carry
+  # still crosses chunk boundaries. The value form stays element-wise.
   enum FillStrategy
     Forward
     Backward

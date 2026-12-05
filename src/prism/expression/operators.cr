@@ -178,6 +178,20 @@ module Prism
       FillNull.new(self, Prism.lit(value))
     end
 
+    # Fills nulls with the nearest valid value instead of a constant.
+    #
+    # This sees the whole column, like `shift`/`rank`: the carry crosses chunk
+    # boundaries, and the verbs consolidate a chunked frame before evaluating
+    # it. Leading nulls survive `:forward`, trailing ones `:backward`, so the
+    # operand's nullability is kept.
+    #
+    # ```
+    # df.with_column("filled", col("value").fill_null(strategy: :forward))
+    # ```
+    def fill_null(*, strategy : FillStrategy | Symbol) : Expr
+      StrategyFill.new(self, FillStrategy.from(strategy))
+    end
+
     def coalesce(*others : Expr) : Expr
       # `[self] + others.to_a` infers `Array(Col)` when every operand is a `Col`,
       # which `Coalesce` cannot take; widening the first element fixes the type

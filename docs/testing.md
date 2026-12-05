@@ -214,7 +214,9 @@ of the contract.
 
 ## Markdown
 
-Docs are linted with `rumdl` when installed (`.rumdl.toml` excludes `spec/`,
-`temp/`, `lib/`, and `CHANGELOG.md`). Keep lines unwrapped but readable, one
-sentence per line is not required, and always link with relative paths so the
-docs work on GitHub and locally.
+Docs are linted with `rumdl` (`make docs-lint`, a gate like `make lint`).
+`.rumdl.toml` excludes `spec/`, `temp/`, `lib/`, `CHANGELOG.md` and the
+append-only `shard_issues/` reports, and exempts fenced output and tables from
+the 80-column rule. Keep lines unwrapped but readable, one sentence per line is
+not required, and always link with relative paths so the docs work on GitHub and
+locally.

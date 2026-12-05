@@ -631,4 +631,75 @@ module Prism
       io << key
     end
   end
+
+  # Carries the nearest valid value into each null (`fill_null(strategy:)` in
+  # Polars).
+  #
+  # The carry crosses the whole column, so this node is column-level: the
+  # verbs consolidate a chunked frame before evaluating it (see
+  # `Expr#column_level?`). That is what lets the expression form exist at all —
+  # the frame verbs in `Prism::FillStrategy` predate the column-level machinery.
+  #
+  # Nullability is the operand's: a leading null under `:forward`, or a
+  # trailing one under `:backward`, survives the fill, and which one survives is
+  # data rather than schema.
+  class StrategyFill < Expr
+    getter operand : Expr
+    getter strategy : FillStrategy
+
+    def initialize(@operand : Expr, @strategy : FillStrategy)
+    end
+
+    def key : String
+      "fill_strategy(#{@operand.key},#{@strategy.label})"
+    end
+
+    def children : Array(Expr)
+      [@operand]
+    end
+
+    def columns : Array(String)
+      @operand.columns
+    end
+
+    def dtype(schema : Arrow::Schema) : Arrow::DataType
+      @operand.dtype(schema)
+    end
+
+    def nullable?(schema : Arrow::Schema) : Bool
+      @operand.nullable?(schema)
+    end
+
+    # The carry reads rows across chunk boundaries (see `Expr#column_level?`).
+    def column_level? : Bool
+      true
+    end
+
+    def eval(ctx : EvalContext) : Datum
+      array = Datums.array(ctx.evaluate(@operand), ctx)
+      # A hole-free column needs no kernel, and skipping it means a nested or
+      # dictionary column without nulls costs nothing (the frame verb's rule).
+      return array if array.logical_null_count == 0
+
+      chunked = Arrow::ChunkedArray.new([array], array.data_type)
+      filled = begin
+        case @strategy
+        when .forward? then Arrow.fill_null_forward(chunked)
+        else                Arrow.fill_null_backward(chunked)
+        end
+      rescue error : Arrow::ArrowError
+        # The kernel's message names the dtype but not where it came from.
+        raise DtypeError.new(
+          "cannot fill #{@operand.error_subject} (#{array.data_type}) with " \
+          "strategy #{@strategy}: #{error.message}"
+        )
+      end
+
+      filled.chunks.first? || array
+    end
+
+    def to_s(io : IO) : Nil
+      io << key
+    end
+  end
 end

@@ -837,7 +837,13 @@ module Prism
     # Series-versus-scalar comparison, coerced by the same rule expressions use.
     private def compare(op : BinaryOp, other : LiteralInput) : Series
       array = literal_array(other)
-      target = Coerce.with_literal(@dtype, array.data_type)
+      target = begin
+        Coerce.with_literal(@dtype, array.data_type)
+      rescue error : DtypeError
+        # The coercion cannot see the column, so name it here (the series-vs-
+        # series path above does the same).
+        raise DtypeError.new("#{@name.inspect}: #{error.message}")
+      end
 
       # An integer literal the adopted dtype cannot hold would be nulled by the
       # cast, so fold to the constant the expression path answers: `col("i32") >

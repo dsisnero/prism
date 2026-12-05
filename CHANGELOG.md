@@ -8,6 +8,18 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Added
 
+- `Expr#fill_null(strategy: :forward | :backward)`, the expression spelling of
+  the direction fill: a column-level node (`StrategyFill`) consolidated like
+  `shift`/`rank`, so the carry still crosses chunk boundaries; leading/trailing
+  nulls survive as they do in the column verbs, and the kernel decides
+  capability (a list/struct/dictionary column with holes raises a
+  `Prism::DtypeError` naming it).
+- Six examples following the Polars user guide chapter by chapter —
+  `expressions.cr`, `missing_data.cr`, `aggregation.cr`, `joins.cr`,
+  `time_series.cr` and `lazy.cr` — plus `make docs-lint` (`rumdl check .`,
+  with `.rumdl.toml` exempting fenced output and the append-only
+  `shard_issues/` reports). Both came from the pre-rewrite `main` during the
+  Phase 68 reconciliation.
 - Parquet schema metadata survives the round trip: a read now gives the frame
   the schema `parquet-cr` restored from the footer (the `ARROW:schema` payload's
   root keys, plus any other footer key/value pairs), where it used to build the
@@ -278,6 +290,10 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Fixed
 
+- `Series#>` (and the other comparisons) against a literal now names the
+  column when the dtypes cannot unify. The pair path already added the name;
+  the literal path let `Coerce.with_literal`'s bare `cannot combine Utf8 and
+  Int64` escape.
 - `Series#to_arrow` answers an empty array of its dtype for a column with no
   chunks — every column of a schema-only frame — instead of raising
   `Prism::UnsupportedOperation`. The frame's own `to_arrow` already worked, so
