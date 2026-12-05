@@ -116,4 +116,28 @@ describe "schema metadata" do
     lazy.schema.should eq(eager.schema)
     lazy.collect.schema.should eq(eager.schema)
   end
+
+  it "survives the other schema-carrying surfaces" do
+    frame = tagged_sales
+    expected = Arrow::Metadata.new({"owner" => "warehouse", "version" => "3"})
+
+    file = IO::Memory.new
+    Prism.write_ipc(file, frame)
+    file.rewind
+    Prism.read_ipc(file).schema.metadata.should eq(expected)
+
+    stream = IO::Memory.new
+    Prism.write_ipc(stream, frame, stream: true)
+    stream.rewind
+    Prism.read_ipc(stream, stream: true).schema.metadata.should eq(expected)
+
+    frame.to_arrow.schema.metadata.should eq(expected)
+    Prism.from_arrow(frame.to_arrow).schema.metadata.should eq(expected)
+
+    csv = IO::Memory.new
+    Prism.write_csv(csv, frame)
+    csv.rewind
+    # An explicit schema carries its own metadata through the header reordering.
+    Prism.read_csv(csv, schema: frame.schema).schema.metadata.should eq(expected)
+  end
 end

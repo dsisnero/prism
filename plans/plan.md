@@ -23,7 +23,7 @@ implicit.
 *Updated 2026-12-05.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(952 examples, ~30 s warm). The table below is the only place that tracks status;
+(953 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
 **Current focus:** none — Phases 0–67 are closed and nothing is queued. The next
@@ -139,9 +139,9 @@ hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
 **Gates:** `make lint` + `make test` green, **945 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**954**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the five example specs (**957**, ~1 min); with both
-set the suite is **959**. Run both before a release.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**955**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the five example specs (**958**, ~1 min); with both
+set the suite is **960**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -4256,7 +4256,7 @@ which layer owns what.
 
 **Acceptance:** `PRISM_EXAMPLE_SPECS=1 crystal spec spec/examples_spec.cr` — 5
 specs, 0 failures; with `PRISM_COMPILE_SPECS=1` as well the suite is **952
-examples** at the time (959 after Phase 67's seven). Every snippet in the new
+examples** at the time (960 after Phase 67's eight). Every snippet in the new
 page is either in the example or marked as staying upstream.
 
 **Notes carried forward:**
@@ -4314,10 +4314,11 @@ field-level metadata and `PARQUET:field_id` survived.
   the collected frame for the verbs above, so the Phase 63 parity matrix still
   holds.
 
-**Acceptance:** `make lint` (53 files, 0 failures) and `make test` (952
+**Acceptance:** `make lint` (53 files, 0 failures) and `make test` (953
 examples, 0 failures). `spec/prism/schema_metadata_spec.cr` pins the round trip,
 the projection and predicate-drop reads, the lazy plan schema, footer key/value
 passthrough (with `ARROW:schema` consumed), the identity-preserving verb matrix,
+the IPC file/stream, `to_arrow`/`from_arrow` and explicit-schema CSV surfaces,
 and eager/lazy agreement.
 
 **Cross-implementation check** (one-off, no fixture committed: `pyarrow` 26.0.1,
