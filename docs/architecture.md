@@ -642,7 +642,10 @@ Parquet reads push both halves down:
   only the columns it references, so non-matching rows are never materialized.
 
 The reader's batches become the frame's chunks, so `batch_size` controls chunking
-instead of forcing one large batch.
+instead of forcing one large batch. `ParquetRecordBatchReader#schema` is
+metadata-free by design (upstream arrow-rs documents it that way), so the frame
+schema is the reader's projected fields plus the builder schema's root metadata:
+the `ARROW:schema` payload and any other footer key/value pairs survive the read.
 
 Row-group pruning was disabled for a while: `parquet-cr` used to shift
 null-bearing columns by one row per null when a filter was combined with a

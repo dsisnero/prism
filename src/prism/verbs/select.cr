@@ -36,7 +36,10 @@ module Prism
       fields = list.map_with_index do |expr, index|
         Prism.output_field(expr, names[index], @schema)
       end
-      schema = Arrow::Schema.new(fields)
+      # A projection keeps the table's schema metadata: it is still the same
+      # table with fewer columns, and `Arrow::Schema#project` carries the root
+      # metadata for exactly that reason.
+      schema = Arrow::Schema.new(fields, @schema.metadata)
 
       # A column-level expression (`shift`, `rank`) reads the whole column, so a
       # chunked input is consolidated once; the output is one batch.

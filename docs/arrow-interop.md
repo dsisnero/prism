@@ -243,3 +243,12 @@ the schema's fields, so a `unit`/`source` key set with `Field#with_metadata`
 reads back after `select` or `with_column`. Extension types are metadata on the
 field; Prism carries them through as their storage dtype and leaves
 classification to `arrow-cr`.
+
+Schema-level metadata is the same idea one level up: `Arrow::Schema#metadata`
+travels with the frame, and a Parquet write embeds the whole schema — root
+metadata included — in the footer's `ARROW:schema`. Reading it back restores
+those keys along with any other footer key/value pairs (a `pandas` entry, say),
+while `ARROW:schema` itself is consumed as a hint rather than exposed. `select`,
+`filter`, `with_column`, `drop`, `rename`, `cast` and `with_row_index` keep the
+metadata; merges (`concat`, `hstack`, `join`, `group_by`) build a new table and
+take the reference input's metadata rather than inventing a union.

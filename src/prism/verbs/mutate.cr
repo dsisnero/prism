@@ -15,7 +15,9 @@ module Prism
       else
         fields << field
       end
-      schema = Arrow::Schema.new(fields)
+      # Adding a column leaves the table's identity alone, so its schema
+      # metadata stays (Arrow's `Table::AddColumn` behaves the same way).
+      schema = Arrow::Schema.new(fields, @schema.metadata)
 
       duplicates = Cse.duplicate_keys([expr])
       # A column-level expression (`shift`, `rank`) reads the whole column, so a
@@ -73,7 +75,7 @@ module Prism
       dropped.each { |name| require_column!(name) }
 
       kept = @schema.fields.to_a.reject { |field| dropped.includes?(field.name) }
-      schema = Arrow::Schema.new(kept)
+      schema = Arrow::Schema.new(kept, @schema.metadata)
       kept_names = kept.map(&.name)
 
       batches = @batches.map do |batch|
@@ -104,7 +106,7 @@ module Prism
       # A swap (`a -> b`, `b -> a`) is legal because it is checked on the result;
       # renaming onto a name that survives is not.
       Prism.ensure_unique_names!(fields.map(&.name), "rename")
-      schema = Arrow::Schema.new(fields)
+      schema = Arrow::Schema.new(fields, @schema.metadata)
 
       # `RecordBatch#with_schema` requires the new schema to be a *superset*, so
       # it cannot express a rename. Rebuild the batch around the same arrays.
@@ -167,7 +169,7 @@ module Prism
         expr = Cast.new(Prism.col(field.name), target, strict, overflowing)
         Prism.output_field(expr, field.name, @schema)
       end
-      schema = Arrow::Schema.new(fields)
+      schema = Arrow::Schema.new(fields, @schema.metadata)
 
       batches = @batches.map do |batch|
         columns = batch.columns.map_with_index do |column, index|
@@ -285,7 +287,7 @@ module Prism
       raise DuplicateColumn.new(column) if @schema.fields.find_field(column)
 
       field = Arrow::Field.new(column, Arrow::DataType.uint32, false)
-      schema = Arrow::Schema.new([field] + @schema.fields.to_a)
+      schema = Arrow::Schema.new([field] + @schema.fields.to_a, @schema.metadata)
 
       running = offset.to_u64
       batches = @batches.map do |batch|
@@ -314,7 +316,7 @@ module Prism
         expr = replacements[field.name]?
         expr ? Prism.output_field(expr, field.name, @schema) : field
       end
-      schema = Arrow::Schema.new(fields)
+      schema = Arrow::Schema.new(fields, @schema.metadata)
 
       duplicates = Cse.duplicate_keys(replacements.values)
       batches = @batches.map do |batch|

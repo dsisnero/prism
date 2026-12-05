@@ -8,6 +8,17 @@ All notable changes to this project are documented here. This project adheres to
 
 ### Added
 
+- Parquet schema metadata survives the round trip: a read now gives the frame
+  the schema `parquet-cr` restored from the footer (the `ARROW:schema` payload's
+  root keys, plus any other footer key/value pairs), where it used to build the
+  schema from `ParquetRecordBatchReader#schema`, which upstream arrow-rs
+  documents as metadata-stripped. Field metadata and `PARQUET:field_id` already
+  survived. `select`, `filter`, `with_column`, `drop`, `rename`, `cast`,
+  `fill_null`, `with_row_index` and the CSV `schema:` reordering keep the root
+  metadata, eagerly and in the lazy plan; merges (`concat`, `hstack`, `join`,
+  `group_by`) take the reference input's metadata rather than inventing a union.
+  The embedded schema remains an advisory hint, not a contract: no new
+  cross-validation, matching Arrow C++, Polars and DataFusion.
 - `docs/arrow-interop.md` ports the runnable recipes from `arrow-cr`'s Crystal
   API guide/examples and `parquet-cr`'s examples to Prism's surface: building
   columns, `Series` accessors, CSV/IPC/Parquet reads and writes with pushdown,

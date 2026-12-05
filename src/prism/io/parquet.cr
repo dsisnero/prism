@@ -99,7 +99,18 @@ module Prism
       batches << batch
     end
 
-    frame = DataFrame.new(reader.schema, batches)
+    # `ParquetRecordBatchReader#schema` is the projected schema with the root
+    # metadata stripped: upstream arrow-rs documents that as the reader's
+    # contract and points at the builder when the metadata is wanted. The
+    # builder's schema carries whatever `ArrowReaderMetadata` restored — the
+    # decoded `ARROW:schema` payload (types Parquet cannot express, plus field
+    # and schema metadata) and any other footer key/value pairs — so re-attach
+    # it to the projected fields. Arrow C++, Polars and DataFusion all keep
+    # this metadata across a read; dropping it made the round trip lossy.
+    schema = reader.schema
+    schema = schema.with_metadata(builder.schema.metadata) unless builder.schema.metadata.empty?
+
+    frame = DataFrame.new(schema, batches)
     # Constant predicates cannot be pushed; everything else was filtered above.
     if expr = predicate
       frame = frame.filter(expr) unless pushdown

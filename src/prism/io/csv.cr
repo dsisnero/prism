@@ -228,8 +228,12 @@ module Prism
     end
 
     # The file's order wins, so the reader parses the order its header describes
-    # and each schema dtype lands on the column it names.
-    Arrow::Schema.new(Arrow::Fields.from(first.map { |name| schema.field_with_name(name) }))
+    # and each schema dtype lands on the column it names. A caller-supplied
+    # schema's metadata travels with it.
+    Arrow::Schema.new(
+      Arrow::Fields.from(first.map { |name| schema.field_with_name(name) }),
+      schema.metadata,
+    )
   end
 
   private def self.schema_mismatch(missing : Array(String), unexpected : Array(String)) : String

@@ -46,7 +46,10 @@ module Prism
         projection = @projection
         return @full_schema unless projection
 
-        Arrow::Schema.new(projection.map { |name| @full_schema.field_with_name(name) })
+        # Projecting with `Arrow::Schema#project` keeps the root metadata, so a
+        # lazy frame reports the file's schema metadata before anything is
+        # read — the same schema the eager read produces.
+        @full_schema.project(projection.map { |name| @full_schema.index_of(name) })
       end
 
       def execute : DataFrame

@@ -20,19 +20,19 @@ implicit.
 
 ## Where we are
 
-*Updated 2026-12-04.*
+*Updated 2026-12-05.*
 
 **Start here:** `git status` (must be clean), then `make lint && make test`
-(945 examples, ~30 s warm). The table below is the only place that tracks status;
+(952 examples, ~30 s warm). The table below is the only place that tracks status;
 do not re-derive it from `git log`.
 
-**Current focus:** none — Phases 0–66 are closed and nothing is queued. The next
+**Current focus:** none — Phases 0–67 are closed and nothing is queued. The next
 unit of work is a new phase chosen from item 3 (the next probe below).
 
 **State:** `0.2.0` is released — tagged `v0.2.0` on 2026-11-03, re-pointed the
 same day at the commit that carries Phase 26 (`is_in`,
 `read_csv(infer_rows: 0)`) because those closed two gaps a consumer was tracking
-and the tag had not left the machine. Everything since is **Phases 27–66**, on
+and the tag had not left the machine. Everything since is **Phases 27–67**, on
 `main` and unreleased: the oracles and fixes for the sort engine, `concat`,
 unique names, `fill_null`, nullability and casts, the IO round trip and option
 matrix, the expression layer over `arrow-cr`'s kernels, the `Series` verbs and
@@ -42,9 +42,10 @@ rule, `cast(overflowing: true)`, the display work (plain, styled, `bubbles`), th
 error-context matrix, the CSV reader/inference fixes, the `Series` comparison and
 `group_by` key matrices, the `Values` materialization and Arrow round-trip
 matrices, the lazy plan matrix, the expression dtype matrix, the chunk boundary
-matrix (with the nullability union that makes chunked frames buildable), and the
-Arrow/IO guide that ports the dependencies' own examples. The phase table below
-is the record; no phase is open.
+matrix (with the nullability union that makes chunked frames buildable), the
+Arrow/IO guide that ports the dependencies' own examples, and the Parquet schema
+metadata round trip (Phase 67). The phase table below is the record; no phase is
+open.
 
 **Dependencies verified against:** `arrow-cr` `4cea6a1` (bumped 2026-11-06 by a
 full `shards update` from `fab3c36`: 28 commits of `arrow-ord` comparison/sort
@@ -112,8 +113,9 @@ gitignored, so this line is the record of what the suite below was run against.
    inference that made a chunked frame almost impossible to build. Each probe
    leaves its matrix behind (`multi_batch_spec`, `scan_spec`, the display,
    combine, fill_null, csv_inference, series_compare, group_by_keys,
-   values_matrix, roundtrip, plan_matrix, error_context, bubbles, dtype_matrix
-   and chunk_matrix specs), so a later change fails a spec instead of a downstream
+   values_matrix, roundtrip, plan_matrix, error_context, bubbles, dtype_matrix,
+   chunk_matrix and schema_metadata specs), so a later change fails a spec
+   instead of a downstream
    query. The expression dtype matrix (Phase 64) guards the `dtype`/`eval`
    agreement for every node and the chunk matrix (Phase 65) guards the chunk
    boundaries and the nullability union; the next oracle comes from a fresh probe
@@ -137,9 +139,9 @@ hash table would trade one sort for a per-group gather, which is the work
 vectorization just removed.
 
 **Gates:** `make lint` + `make test` green, **945 examples**.
-`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**947**, ~13 s) and
-`PRISM_EXAMPLE_SPECS=1` adds the five example specs (**950**, ~1 min); with both
-set the suite is **952**. Run both before a release.
+`PRISM_COMPILE_SPECS=1` adds the two compile-failure specs (**954**, ~13 s) and
+`PRISM_EXAMPLE_SPECS=1` adds the five example specs (**957**, ~1 min); with both
+set the suite is **959**. Run both before a release.
 
 **Last commits:** `v0.2.0` is tagged on the release commit (changelog merged for
 phases 12–25, version at `0.2.0` since `66d11a8`, the Polars page linked from the
@@ -152,8 +154,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 `01f63e4` the `fill_null` rule and `d3ca061` the Polars/arrow-rs verification of
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
-round-trip oracle and `2220ccf` the status-block record; phases 33–66 follow
-them, the last being the Arrow/IO guide (Phase 66).
+round-trip oracle and `2220ccf` the status-block record; phases 33–67 follow
+them, the last being the Parquet schema metadata round trip (Phase 67).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -235,6 +237,7 @@ so a new feature starts from a clean tree.
 | 64 | Expression dtype matrix: every node's declared dtype against the one it produces; aggregates and casts refuse what they cannot feed | **done** |
 | 65 | Chunk boundary matrix: one batch and many agree; nullability is a bound, so stacking batches and frames unions it | **done** |
 | 66 | The dependencies' examples, ported: an Arrow/IO guide, a runnable interop example, and the README refreshed | **done** |
+| 67 | Parquet schema metadata round trip: the footer's `ARROW:schema` keys and schema-level metadata reach the frame, and the verbs that preserve a table keep them | **done** |
 
 ---
 
@@ -4253,8 +4256,8 @@ which layer owns what.
 
 **Acceptance:** `PRISM_EXAMPLE_SPECS=1 crystal spec spec/examples_spec.cr` — 5
 specs, 0 failures; with `PRISM_COMPILE_SPECS=1` as well the suite is **952
-examples**. Every snippet in the new page is either in the example or marked as
-staying upstream.
+examples** at the time (959 after Phase 67's seven). Every snippet in the new
+page is either in the example or marked as staying upstream.
 
 **Notes carried forward:**
 
@@ -4264,6 +4267,68 @@ staying upstream.
 - **Dependency links go to GitHub.** `lib/` is gitignored, so a relative link
   into a checkout breaks for every consumer; the new page links the pinned
   repositories instead.
+
+### Phase 67 — Parquet schema metadata round trip (done)
+
+The storage probe found the asymmetry: a Prism write embeds the frame's whole
+schema (root metadata included) in the footer's `ARROW:schema`, and `parquet-cr`
+restores it on `ArrowReaderMetadata`, but `Prism.read_parquet` built the frame
+from `ParquetRecordBatchReader#schema`, which upstream arrow-rs documents as
+metadata-stripped ("see `ParquetRecordBatchReaderBuilder::schema` if the metadata
+is desired"). So the read half silently dropped every schema-level key while
+field-level metadata and `PARQUET:field_id` survived.
+
+**What the other readers do** (verified against their repositories):
+
+| Reader | Footer `ARROW:schema` | Schema-level metadata | Cross-check |
+| --- | --- | --- | --- |
+| Arrow C++ / PyArrow | restores types field-by-field (`ApplyOriginalMetadata`); a different top-level field count discards the hint | embedded schema's metadata when present, else the footer key/value map | best-effort by design (ARROW-16184); strict only for a caller-supplied schema |
+| Polars | prefers the decoded `ARROW:schema`; the physical schema is the fallback when the key is absent | kept on the decoded schema | none in `infer_schema`; decode/IPC failures are errors |
+| DataFusion | uses `parquet_to_arrow_schema` (arrow-rs), so the hint participates | preserved for one file; multi-file inference clears non-extension metadata unless `skip_metadata(false)` | invalid advisory hints are rejected; supplied schemas are validated (`Incompatible supplied Arrow schema`) |
+| DuckDB | ignored for typing | exposed raw via `parquet_key_value_metadata` | none; `read_parquet(schema=…)` coerces against the supplied types |
+| Spark | ignored; Spark reads its own `org.apache.spark.sql.parquet.row.metadata` key, falling back to the physical schema | its own key only | `mergeSchema`/field IDs operate on Spark schema vs `MessageType` |
+
+**Decisions**
+
+- **Carry the builder's schema, not the reader's.** After the projection, the
+  frame schema is `reader.schema.with_metadata(builder.schema.metadata)`; the
+  writer already embeds `frame.schema`, so a write/read round trip is lossless
+  for root and field metadata. This matches Arrow C++/Polars/DataFusion, and it
+  adds no new upstream request: `parquet-cr` already restores the metadata.
+- **No new validation.** The embedded schema is a hint, not a contract: every
+  Arrow-native reader reconciles best-effort, and several writers emit stale or
+  lossy hints. `parquet-cr` already implements the arrow-rs reconciliation, so
+  Prism consumes its result; strict checks stay on the supplied-schema path.
+  Footer key/value pairs are surfaced as schema metadata, `ARROW:schema` itself
+  is consumed rather than exposed.
+- **Projection and identity-preserving verbs keep the metadata.** `select`
+  (eager and `Plan::Select`), `with_column`, `drop`, `rename`, `cast`,
+  `fill_null`, `with_row_index`, and the CSV `schema:` reordering all carry the
+  input schema's root metadata, mirroring `Arrow::Schema#project` and
+  `Table::AddColumn`/`RemoveColumn`. Merges (`concat`, `hstack`, `join`,
+  `group_by`) do not invent metadata: they build a new table whose metadata is
+  the reference input's, per `SchemaDiff.union`, which is also where a conflict
+  would have to be resolved explicitly.
+- **The lazy plan agrees with the eager verbs.** `ScanParquet#schema` projects
+  with `Arrow::Schema#project` (metadata kept), and `LazyFrame#schema` matches
+  the collected frame for the verbs above, so the Phase 63 parity matrix still
+  holds.
+
+**Acceptance:** `make lint` (53 files, 0 failures) and `make test` (952
+examples, 0 failures). `spec/prism/schema_metadata_spec.cr` pins the round trip,
+the projection and predicate-drop reads, the lazy plan schema, footer key/value
+passthrough (with `ARROW:schema` consumed), the identity-preserving verb matrix,
+and eager/lazy agreement.
+
+**Notes carried forward:**
+
+- **Metadata is data, not decoration.** A reader that strips it makes a write/
+  read round trip lossy even when every value and dtype matches; the fix is to
+  ask the dependency for the schema it already restored, not to parse the footer
+  in Prism.
+- **`ARROW:schema` is advisory.** The precedent for validation is the supplied
+  schema, not the embedded one; tightening it would reject files the rest of the
+  ecosystem accepts.
 
 ## 13. Testing strategy
 

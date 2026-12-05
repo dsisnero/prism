@@ -41,9 +41,11 @@ module Prism
       end
 
       def schema : Arrow::Schema
+        # `select` is a projection, so the table keeps its schema metadata (the
+        # same rule as `Arrow::Schema#project`, and what the eager verb does).
         Arrow::Schema.new(@exprs.map do |expr|
           Prism.output_field(expr, Plan.output_name(expr), @input.schema)
-        end)
+        end, @input.schema.metadata)
       end
 
       def children : Array(Node)
@@ -82,9 +84,9 @@ module Prism
         if index
           replaced = fields.dup
           replaced[index] = field
-          Arrow::Schema.new(replaced)
+          Arrow::Schema.new(replaced, @input.schema.metadata)
         else
-          Arrow::Schema.new(fields + [field])
+          Arrow::Schema.new(fields + [field], @input.schema.metadata)
         end
       end
 
@@ -207,7 +209,7 @@ module Prism
 
       def schema : Arrow::Schema
         index = Arrow::Field.new(@name, Arrow::DataType.uint32, false)
-        Arrow::Schema.new([index] + @input.schema.fields.to_a)
+        Arrow::Schema.new([index] + @input.schema.fields.to_a, @input.schema.metadata)
       end
 
       def children : Array(Node)
