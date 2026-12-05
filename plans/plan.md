@@ -157,7 +157,8 @@ plus the `arrow-cr` report, `30f28a9` the bounded sort, `79a035b` `top_n`,
 phases 27–30; then `5739801` the Phase 31 nullability rule, `5e21632` the
 `arrow-cr` `064ece4` bump (and the C16 correction), `ff3327d` the Phase 32 IO
 round-trip oracle and `2220ccf` the status-block record; phases 33–68 follow
-them, the last being the reconciliation with the pre-rewrite `main` (Phase 68).
+them, the last being the reconciliation with the pre-rewrite `main`
+(`4cd4c70`, Phase 68).
 Everything is on `main`, `v0.2.0` is the current release, and nothing is pending,
 so a new feature starts from a clean tree.
 
@@ -4418,9 +4419,10 @@ dictionary and metadata, Polars' categorical ordering survives, DuckDB
 
 **Acceptance:** `make format-check`; `make lint` (59 files, 0 failures);
 `make docs-lint` (12 files, 0 issues); `make test` (964 examples, 0 failures);
-`PRISM_EXAMPLE_SPECS=1` runs the nine examples; `make examples` runs every
-non-viewer file. The merge commit has both `5bb58cb` and `ea44877` as ancestors,
-so `main` fast-forwards.
+`PRISM_EXAMPLE_SPECS=1` runs the nine examples (11 spec examples, 27 min cold);
+`make examples` runs every non-viewer file. The merge commit `4cd4c70` has both
+`5bb58cb` and `ea44877` as ancestors and was pushed as a fast-forward
+(`ea44877..4cd4c70`).
 
 **Notes carried forward:**
 
