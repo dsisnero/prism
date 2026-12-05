@@ -251,4 +251,7 @@ those keys along with any other footer key/value pairs (a `pandas` entry, say),
 while `ARROW:schema` itself is consumed as a hint rather than exposed. `select`,
 `filter`, `with_column`, `drop`, `rename`, `cast` and `with_row_index` keep the
 metadata; merges (`concat`, `hstack`, `join`, `group_by`) build a new table and
-take the reference input's metadata rather than inventing a union.
+take the reference input's metadata rather than inventing a union. Files written
+by pyarrow, Polars or DuckDB read the same way: the embedded `ARROW:schema` (a
+UTC timestamp, a dictionary/categorical column), the field metadata, and any
+footer key/value pairs all arrive on the frame schema.

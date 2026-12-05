@@ -4320,6 +4320,26 @@ the projection and predicate-drop reads, the lazy plan schema, footer key/value
 passthrough (with `ARROW:schema` consumed), the identity-preserving verb matrix,
 and eager/lazy agreement.
 
+**Cross-implementation check** (one-off, no fixture committed: `pyarrow` 26.0.1,
+`pandas` 3.1.2, `polars` 2.2.0, `duckdb` 2.0.1, all via `uv` in `temp/`):
+
+- **Prism → pyarrow.** `pq.read_table` reports the root metadata
+  (`owner`/`version`) and the field's `unit` metadata; values and dtypes match.
+- **PyArrow → Prism.** A table with a UTC timestamp, a dictionary column and
+  schema/field metadata reads back with `Timestamp(µs, "UTC")`,
+  `Dictionary(Int8, Utf8)`, and both metadata maps intact.
+- **Polars → Prism.** A `Categorical` + UTC `Datetime` frame reads back as
+  `Dictionary(UInt32, LargeUtf8)` carrying Polars' `_PL_CATEGORICAL2` ordering
+  key, and the timestamp keeps its zone; Polars reads Prism's file back with the
+  same values and dtypes.
+- **Pandas → Prism → pandas.** Reading a pandas-written file surfaces its
+  `pandas` footer key as schema metadata, and writing it back through Prism
+  keeps the key inside `ARROW:schema`; `pd.read_parquet` still restores the
+  original index, so no separate footer entries are needed on the write side.
+- **DuckDB → Prism.** A `COPY ... (KV_METADATA {...})` file (no `ARROW:schema`
+  at all) surfaces its footer pairs as schema metadata, and DuckDB reads
+  Prism's file back.
+
 **Notes carried forward:**
 
 - **Metadata is data, not decoration.** A reader that strips it makes a write/
@@ -4329,6 +4349,10 @@ and eager/lazy agreement.
 - **`ARROW:schema` is advisory.** The precedent for validation is the supplied
   schema, not the embedded one; tightening it would reject files the rest of the
   ecosystem accepts.
+- **`pandas` metadata is surfaced, not interpreted.** Prism has no index, so it
+  carries the key as schema metadata and lets the pandas/pyarrow writer decide;
+  restoring the index is `use_pandas_metadata`'s job on the reader that owns the
+  index concept.
 
 ## 13. Testing strategy
 
